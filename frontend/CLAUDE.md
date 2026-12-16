@@ -39,7 +39,7 @@ src/
 │   ├── Markdown.tsx      assistant-side markdown render + hljs themes
 │   ├── ModelPicker.tsx   native <select> for /api/models, lock-aware
 │   ├── TypingIndicator.tsx three-dot orange pulse, shown until first delta
-│   └── LoginGate.tsx     401 → "sign in" button → /auth/login
+│   └── LoginGate.tsx     401 → redirect to /auth/login
 └── hooks/
     └── useChat.ts        per-conversation state — load history + streaming send
 ```
@@ -74,9 +74,10 @@ src/
 
 ## Auth gate behavior
 
-`<LoginGate>` calls `/api/me` on mount. On 401 it renders the sign-in screen
-that links to `/auth/login`. Successful sign-in (dev or OIDC) returns the
-user to `/`. SWR re-fetches `/api/me` automatically when the gate re-mounts.
+`<LoginGate>` calls `/api/me` on mount. On 401 it redirects to
+`/auth/login?next=<current path>`, and a successful sign-in (dev or OIDC)
+returns the user there. SWR re-fetches `/api/me` automatically when the gate
+re-mounts.
 
 ## Streaming render
 
@@ -84,6 +85,19 @@ The assistant message bubble is appended optimistically with empty content
 the moment a user sends. As `delta` events arrive, content is concatenated
 in place. On `done`, SWR refreshes the conversation list (so titles update
 when the backend renames a conversation from `"new chat"`).
+
+## Dictation and reading aloud
+
+- **Dictation** (`Composer.tsx`). One mic stream feeds a Web Audio analyser,
+  and each utterance gets its own `MediaRecorder`. Speech is confirmed after
+  250 ms above an RMS of 0.04, and 700 ms of silence ends the utterance.
+  Recordings are resampled to 16 kHz mono WAV, because whisper.cpp's decoder
+  rejects Opus and WebM, and transcribed one at a time in speech order.
+  Never re-transcribe committed text: whisper gives a different answer on
+  each run.
+- **Reading aloud** (`MessageView.tsx`). The backend always asks Piper for
+  Opus in Ogg. Playback streams through `MediaSource` where the browser
+  supports that type, and otherwise waits for the whole file.
 
 ## Don'ts
 
@@ -94,9 +108,7 @@ when the backend renames a conversation from `"new chat"`).
   rendering accidental backticks in user prompts).
 - Don't enable `rehype-raw` in `Markdown.tsx`. Raw HTML in model output is
   intentionally escaped, not rendered.
-- For markdown extensions (mermaid, slugs, emoji, code-copy button,
-  streaming-fence balancing) see `frontend/docs/renderer-extensions.md`.
-  Each entry has its install command, plugin/component snippet, and the
-  tradeoff that justified deferring it. Don't add speculatively — wire
-  when a real conversation needs it.
+- Don't add markdown extensions speculatively. The ones left out on purpose
+  (heading anchors, emoji shortcodes, callouts, `$$` balancing) are in
+  `frontend/docs/renderer-extensions.md`, each with the reason.
 - Don't add hover-only affordances. Some users will be on touch devices.

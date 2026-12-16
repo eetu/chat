@@ -56,5 +56,5 @@ one quotable line each:
 - `frontend/src/components/Wordmark.tsx` — brand.
 - `frontend/src/components/{Sidebar,Composer,MessageView,Markdown}.tsx` — the screen.
 - `frontend/public/favicon.svg` — the glyph.
-- `frontend/docs/renderer-extensions.md` — deferred renderer work (mermaid, RAG,
-  fence/KaTeX balancing, code-copy button, …).
+- `frontend/docs/renderer-extensions.md` — markdown features left out on purpose
+  (heading anchors, emoji shortcodes, callouts, `$$` balancing).
