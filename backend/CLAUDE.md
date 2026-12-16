@@ -68,6 +68,16 @@ Rust crate `chat-backend`. Single binary, self-contained — bundles SQLite via
   row is set to `status='error'`. Stale pending rows (>5 min) are swept
   to `error` at startup. `comfyui::free_memory` is called after every
   job (success/error/cancel) so the diffusion stack doesn't sit resident.
+- **Document retrieval.** `rag.rs` cuts extracted text into 800-character
+  windows that overlap by 120 and stores each chunk with its `f32` vector
+  as a BLOB. Every document keeps its own embedding model, so the chat
+  handler embeds the turn once per distinct model in the user's corpus,
+  ranks all chunks by cosine in memory, and puts the top `RAG_TOP_K`
+  above 0.3 into the system message under `[doc-name]` tags. A failure is
+  logged and the turn goes on without context.
+- **Message search.** `messages_fts` is an FTS5 external-content table kept
+  in step by triggers. Startup rebuilds it when it holds fewer rows than
+  `messages`.
 - **Web search.** Deterministic pre-retrieval, not function calling —
   nothing sends a `tools` array to Ollama. `ChatBody.web_search` is a
   modifier on the text path only; `websearch::is_configured` gates it,
@@ -152,10 +162,11 @@ Rust crate `chat-backend`. Single binary, self-contained — bundles SQLite via
 
 Wired in `oidc.rs` and `auth.rs`. Behavior:
 
-- At startup, if all four `OIDC_*` env vars are set, the server calls
-  `CoreProviderMetadata::discover_async` against the issuer and caches the
-  resulting `OidcContext` on `AppState`. Discovery failure is logged and
-  the app falls back to whatever `DEV_AUTH` says.
+- If all four `OIDC_*` env vars are set, the server calls
+  `CoreProviderMetadata::discover_async` against the issuer when it first
+  needs the provider, and caches the resulting `OidcContext` on `AppState`.
+  A failure is logged and tried again later (`/status` triggers this too),
+  and until it succeeds the app falls back to whatever `DEV_AUTH` says.
 - `/auth/login`:
   1. If `state.oidc.is_some()`: build PKCE challenge + verifier, CSRF,
      and nonce via `OidcContext::authorize`. Store the verifier, CSRF, and
