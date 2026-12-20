@@ -1,12 +1,53 @@
 use std::env;
 
+/// How the backend asks the LLM host to unload a resident model before
+/// invoking ComfyUI (necessary on 24 GB Apple Silicon where an LLM and a
+/// diffusion pipeline don't fit together).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvictMode {
+    /// Try oMLX's `/admin/api/models/{id}/unload` first; on 404/405 fall
+    /// back to Ollama's `/api/generate` with `keep_alive: 0`.
+    Auto,
+    /// oMLX: `POST /admin/api/models/{id}/unload`.
+    Omlx,
+    /// Ollama: `POST /api/generate` with `keep_alive: 0`.
+    Ollama,
+    /// Do not send eviction requests (cloud APIs or hosts with ample RAM).
+    None,
+}
+
+impl EvictMode {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "omlx" => Self::Omlx,
+            "ollama" => Self::Ollama,
+            "none" | "off" | "disabled" => Self::None,
+            _ => Self::Auto,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub port: u16,
     pub static_dir: String,
     pub db_path: String,
-    pub ollama_url: String,
-    pub ollama_model_lock: Option<String>,
+    /// Base URL for the OpenAI-compatible LLM upstream (oMLX, Ollama,
+    /// vLLM, etc.). Trailing `/` and `/v1` are normalised away by
+    /// [`Settings::llm_base_url`]. Read from `LLM_URL`, falling back to
+    /// `OLLAMA_URL`.
+    pub llm_url: String,
+    /// Optional Bearer token sent to the LLM upstream (`LLM_API_KEY`).
+    pub llm_api_key: Option<String>,
+    /// Lock every chat turn to a single model (`LLM_MODEL`, falling back
+    /// to `OLLAMA_MODEL`).
+    pub llm_model_lock: Option<String>,
+    /// Pre-ComfyUI model eviction strategy (`LLM_EVICT_MODE`).
+    pub llm_evict_mode: EvictMode,
+    /// Optional vision-model overrides (`LLM_VISION_MODELS`, comma-separated
+    /// case-insensitive substrings, or `*` to mark all chat models as
+    /// vision-capable).
+    pub llm_vision_models: Vec<String>,
     /// Chat-capable model used to expand a user's image-gen prompt into a
     /// detailed prompt before it's sent to the image generator. Disabled
     /// when unset.
@@ -104,6 +145,14 @@ pub struct OidcSettings {
 }
 
 impl Settings {
+    /// Normalised upstream base URL with any trailing `/` and `/v1`
+    /// removed so callers can append `/v1/chat/completions`, `/v1/models`,
+    /// `/v1/embeddings`, or server-specific eviction routes cleanly.
+    pub fn llm_base_url(&self) -> &str {
+        let trimmed = self.llm_url.trim_end_matches('/');
+        trimmed.strip_suffix("/v1").unwrap_or(trimmed)
+    }
+
     pub fn from_env() -> Self {
         let port = env::var("PORT")
             .ok()
@@ -111,8 +160,27 @@ impl Settings {
             .unwrap_or(8080);
         let static_dir = env::var("STATIC_DIR").unwrap_or_else(|_| "../frontend/dist".into());
         let db_path = env::var("CHAT_DB_PATH").unwrap_or_else(|_| "chat.db".into());
-        let ollama_url = env::var("OLLAMA_URL").unwrap_or_else(|_| "http://localhost:11434".into());
-        let ollama_model_lock = env::var("OLLAMA_MODEL").ok().filter(|s| !s.is_empty());
+        let llm_url = env::var("LLM_URL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| env::var("OLLAMA_URL").ok().filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| "http://localhost:11434".into());
+        let llm_api_key = env::var("LLM_API_KEY").ok().filter(|s| !s.is_empty());
+        let llm_model_lock = env::var("LLM_MODEL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| env::var("OLLAMA_MODEL").ok().filter(|s| !s.is_empty()));
+        let llm_evict_mode = env::var("LLM_EVICT_MODE")
+            .map(|v| EvictMode::parse(&v))
+            .unwrap_or(EvictMode::Auto);
+        let llm_vision_models = env::var("LLM_VISION_MODELS")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         let prompt_refiner_model = env::var("PROMPT_REFINER_MODEL")
             .ok()
             .filter(|s| !s.is_empty());
@@ -233,8 +301,11 @@ impl Settings {
             port,
             static_dir,
             db_path,
-            ollama_url,
-            ollama_model_lock,
+            llm_url,
+            llm_api_key,
+            llm_model_lock,
+            llm_evict_mode,
+            llm_vision_models,
             prompt_refiner_model,
             comfyui_url,
             whisper_url,
@@ -267,8 +338,11 @@ impl Settings {
             port: 0,
             static_dir: ".".into(),
             db_path: ":memory:".into(),
-            ollama_url: "http://localhost:11434".into(),
-            ollama_model_lock: None,
+            llm_url: "http://localhost:11434".into(),
+            llm_api_key: None,
+            llm_model_lock: None,
+            llm_evict_mode: EvictMode::Auto,
+            llm_vision_models: Vec::new(),
             prompt_refiner_model: None,
             comfyui_url: None,
             whisper_url: None,

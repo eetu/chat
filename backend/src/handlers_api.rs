@@ -37,7 +37,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::auth::ApiKey;
 use crate::comfyui;
-use crate::ollama::{self, ChatStreamError};
+use crate::llm::{self, ChatStreamError};
 use crate::AppState;
 use uuid::Uuid;
 
@@ -279,7 +279,7 @@ async fn acquire_image_permit(
         Ok(p) => Some(p),
         Err(tokio::sync::TryAcquireError::NoPermits) => {
             let _ = tx
-                .send(Ok(ollama::sse_json("queued", &serde_json::json!({}))))
+                .send(Ok(llm::sse_json("queued", &serde_json::json!({}))))
                 .await;
             // Bail if the caller disconnects while queued rather than
             // running a render whose output nobody will collect.
@@ -311,11 +311,11 @@ async fn acquire_image_permit(
 fn make_progress_cb(tx: mpsc::Sender<Result<sse::Event, Infallible>>) -> comfyui::ProgressCallback {
     Arc::new(move |evt| {
         let payload = match evt {
-            comfyui::ProgressEvent::Progress { value, max } => ollama::sse_json(
+            comfyui::ProgressEvent::Progress { value, max } => llm::sse_json(
                 "progress",
                 &serde_json::to_value(ProgressPayload { value, max }).unwrap_or_default(),
             ),
-            comfyui::ProgressEvent::Preview { mime, b64 } => ollama::sse_json(
+            comfyui::ProgressEvent::Preview { mime, b64 } => llm::sse_json(
                 "preview",
                 &serde_json::to_value(PreviewPayload {
                     mime: mime.to_string(),
@@ -324,7 +324,7 @@ fn make_progress_cb(tx: mpsc::Sender<Result<sse::Event, Infallible>>) -> comfyui
                 .unwrap_or_default(),
             ),
             comfyui::ProgressEvent::Queued { ahead } => {
-                ollama::sse_json("queued", &serde_json::json!({ "ahead": ahead }))
+                llm::sse_json("queued", &serde_json::json!({ "ahead": ahead }))
             }
         };
         let _ = tx.try_send(Ok(payload));
@@ -358,7 +358,7 @@ async fn finish(
             };
             let body = ImageResponse { image_b64, uuid };
             let _ = tx
-                .send(Ok(ollama::sse_json(
+                .send(Ok(llm::sse_json(
                     "done",
                     &serde_json::to_value(body).unwrap_or_default(),
                 )))
@@ -373,7 +373,7 @@ async fn finish(
             };
             tracing::warn!("api/v1 image job failed: {e}");
             let _ = tx
-                .send(Ok(ollama::sse_json(
+                .send(Ok(llm::sse_json(
                     "error",
                     &serde_json::to_value(ErrorPayload { message: msg }).unwrap_or_default(),
                 )))

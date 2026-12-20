@@ -20,7 +20,7 @@ use serde::Deserialize;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use uuid::Uuid;
 
-use crate::ollama::ChatStreamError;
+use crate::llm::ChatStreamError;
 use crate::AppState;
 
 /// Progress events forwarded from ComfyUI's WebSocket to the SSE client

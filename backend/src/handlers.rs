@@ -9,7 +9,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::auth::AuthUser;
 use crate::comfyui;
-use crate::ollama::{self, ChatMessage};
+use crate::llm::{self, ChatMessage};
 use crate::personas;
 use crate::storage::StorageError;
 use crate::websearch;
@@ -49,7 +49,7 @@ pub struct StatusResponse {
 }
 
 pub async fn status(state: web::Data<Arc<AppState>>) -> HttpResponse {
-    let upstream = ollama::list_models(&state).await.is_ok();
+    let upstream = llm::list_models(&state).await.is_ok();
     // `oidc_ready` doubles as the self-heal driver: ctx() re-attempts
     // discovery when the issuer was down at boot, so the regular /status
     // poll recovers auth without a restart. Reported honestly so the failure
@@ -65,11 +65,10 @@ pub async fn status(state: web::Data<Arc<AppState>>) -> HttpResponse {
     } else {
         "none"
     };
-    // RAG is gated on Ollama actually exposing at least one
-    // embedding-capable model. Cached coarsely so /status polls don't
-    // re-walk /api/show for every model every 20 seconds. Upstream
-    // failures fall back to "not available" rather than poisoning the
-    // surface with a stale-true.
+    // RAG is gated on the LLM host exposing at least one embedding-capable
+    // model. Cached coarsely so /status polls don't re-hit /v1/models on
+    // every poll. Upstream failures fall back to "not available" rather
+    // than poisoning the surface with a stale-true.
     const EMBED_TTL: std::time::Duration = std::time::Duration::from_secs(60);
     let rag_available = {
         let cached = {
@@ -85,7 +84,7 @@ pub async fn status(state: web::Data<Arc<AppState>>) -> HttpResponse {
         match cached {
             Some(v) => v,
             None => {
-                let probed = ollama::list_embedding_models(&state)
+                let probed = llm::list_embedding_models(&state)
                     .await
                     .map(|m| !m.is_empty())
                     .unwrap_or(false);
@@ -97,7 +96,7 @@ pub async fn status(state: web::Data<Arc<AppState>>) -> HttpResponse {
     };
     HttpResponse::Ok().json(StatusResponse {
         upstream,
-        model_locked: state.settings.ollama_model_lock.is_some(),
+        model_locked: state.settings.llm_model_lock.is_some(),
         auth,
         oidc_configured,
         oidc_ready,
@@ -124,7 +123,7 @@ pub async fn model_caps(
     if let Some(cached) = state.caps_cache.get(&key).await {
         return HttpResponse::Ok().json(cached);
     }
-    match ollama::show_capabilities(&state, &key).await {
+    match llm::show_capabilities(&state, &key).await {
         Ok(caps) => {
             state.caps_cache.set(key, caps.clone()).await;
             HttpResponse::Ok().json(caps)
@@ -137,46 +136,32 @@ pub async fn model_caps(
 }
 
 pub async fn list_models(state: web::Data<Arc<AppState>>) -> HttpResponse {
-    if let Some(locked) = &state.settings.ollama_model_lock {
+    if let Some(locked) = &state.settings.llm_model_lock {
         return HttpResponse::Ok().json(serde_json::json!({
             "models": [{ "name": locked, "locked": true }]
         }));
     }
-    let raw = match ollama::list_models(&state).await {
+    let models = match llm::list_models(&state).await {
         Ok(v) => v,
         Err(e) => {
             tracing::error!("list_models upstream failed: {e}");
             return HttpResponse::BadGateway().json(serde_json::json!({"error": e.to_string()}));
         }
     };
-    // Filter out embedding-only models — they have no chat surface and
-    // just clutter the picker. Capability lookups go through the
-    // existing caps cache so this stays cheap on warm paths.
+    // Filter out embedding-only and auxiliary models (drafts, rerankers)
+    // so only chat-capable models appear in the picker. Populate the caps
+    // cache along the way so subsequent /api/models/caps hits are free.
     let mut out: Vec<serde_json::Value> = Vec::new();
-    if let Some(arr) = raw.get("models").and_then(|v| v.as_array()) {
-        for m in arr {
-            let Some(name) = m.get("name").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let caps = if let Some(c) = state.caps_cache.get(name).await {
-                c
-            } else {
-                match ollama::show_capabilities(&state, name).await {
-                    Ok(c) => {
-                        state.caps_cache.set(name.to_string(), c.clone()).await;
-                        c
-                    }
-                    Err(_) => ollama::ModelCapabilities::default(),
-                }
-            };
-            let has_embedding = caps.capabilities.iter().any(|c| c == "embedding");
-            let has_chat =
-                caps.capabilities.is_empty() || caps.capabilities.iter().any(|c| c == "completion");
-            if has_embedding && !has_chat {
-                continue;
-            }
-            out.push(m.clone());
+    for m in models {
+        if m.id.is_empty() {
+            continue;
         }
+        let caps = llm::infer_capabilities(&state, &m.id, Some(&m));
+        state.caps_cache.set(m.id.clone(), caps.clone()).await;
+        if !caps.chat {
+            continue;
+        }
+        out.push(serde_json::json!({ "name": m.id }));
     }
     HttpResponse::Ok().json(serde_json::json!({ "models": out }))
 }
@@ -503,7 +488,7 @@ pub async fn list_embedding_models(
     state: web::Data<Arc<AppState>>,
     _user: AuthUser,
 ) -> HttpResponse {
-    match ollama::list_embedding_models(&state).await {
+    match llm::list_embedding_models(&state).await {
         Ok(models) => HttpResponse::Ok().json(serde_json::json!({ "models": models })),
         Err(e) => {
             tracing::warn!("list_embedding_models failed: {e}");
@@ -605,7 +590,7 @@ pub async fn upload_document(
 
     let mut embedded: Vec<(String, Vec<f32>)> = Vec::with_capacity(chunks.len());
     for chunk in chunks {
-        match crate::ollama::embed_text(&state, &model, &chunk).await {
+        match crate::llm::embed_text(&state, &model, &chunk).await {
             Ok(vec) if !vec.is_empty() => embedded.push((chunk, vec)),
             Ok(_) => {
                 tracing::warn!("embed_text returned empty vector; skipping chunk");
@@ -1029,8 +1014,8 @@ pub async fn chat(
     // existing conversation model → fallback. Then persist on the
     // conversation so subsequent turns and reopens default to it.
     let requested = body.model.as_deref().or(conv.model.as_deref());
-    let model = ollama::resolve_model(&state, requested);
-    if state.settings.ollama_model_lock.is_none() && conv.model.as_deref() != Some(model.as_str()) {
+    let model = llm::resolve_model(&state, requested);
+    if state.settings.llm_model_lock.is_none() && conv.model.as_deref() != Some(model.as_str()) {
         if let Err(e) = state
             .storage
             .set_conversation_model(&user.sub, &conv.id, &model)
@@ -1088,7 +1073,7 @@ pub async fn chat(
                 tracing::error!("failed to mark image message errored: {e}");
             }
             let _ = tx
-                .send(Ok(ollama::sse_json(
+                .send(Ok(llm::sse_json(
                     "error",
                     &serde_json::json!({"message": "image generation unavailable"}),
                 )))
@@ -1129,7 +1114,7 @@ pub async fn chat(
                 Ok(p) => p,
                 Err(tokio::sync::TryAcquireError::NoPermits) => {
                     let _ = tx
-                        .send(Ok(ollama::sse_json("queued", &serde_json::json!({}))))
+                        .send(Ok(llm::sse_json("queued", &serde_json::json!({}))))
                         .await;
                     // Race the wait against client disconnect: if the user
                     // gives up (closes tab) while queued, abandon the job
@@ -1162,12 +1147,12 @@ pub async fn chat(
             // ComfyUI. Evict only after holding the permit so concurrent
             // senders don't trigger redundant eviction churn while queued.
             if use_comfy {
-                ollama::evict(&state_clone, &model_for_gen).await;
+                llm::evict_before_comfy(&state_clone, &model_for_gen).await;
             }
-            let refined: Option<ollama::RefinedPrompt> = if refine_enabled {
+            let refined: Option<llm::RefinedPrompt> = if refine_enabled {
                 match refiner_model.as_deref() {
                     Some(m) => {
-                        let r = ollama::refine_image_prompt(
+                        let r = llm::refine_image_prompt(
                             state_clone.clone(),
                             m,
                             &persona_system,
@@ -1175,7 +1160,7 @@ pub async fn chat(
                         )
                         .await;
                         if use_comfy {
-                            ollama::evict(&state_clone, m).await;
+                            llm::evict(&state_clone, m).await;
                         }
                         match r {
                             Ok(r) if !r.positive.is_empty() => Some(r),
@@ -1247,16 +1232,15 @@ pub async fn chat(
             let progress_cb: comfyui::ProgressCallback =
                 std::sync::Arc::new(move |evt: comfyui::ProgressEvent| {
                     let payload = match evt {
-                        comfyui::ProgressEvent::Progress { value, max } => ollama::sse_json(
+                        comfyui::ProgressEvent::Progress { value, max } => llm::sse_json(
                             "progress",
                             &serde_json::json!({"value": value, "max": max}),
                         ),
-                        comfyui::ProgressEvent::Preview { mime, b64 } => ollama::sse_json(
-                            "preview",
-                            &serde_json::json!({"mime": mime, "b64": b64}),
-                        ),
+                        comfyui::ProgressEvent::Preview { mime, b64 } => {
+                            llm::sse_json("preview", &serde_json::json!({"mime": mime, "b64": b64}))
+                        }
                         comfyui::ProgressEvent::Queued { ahead } => {
-                            ollama::sse_json("queued", &serde_json::json!({"ahead": ahead}))
+                            llm::sse_json("queued", &serde_json::json!({"ahead": ahead}))
                         }
                     };
                     let _ = progress_tx.try_send(Ok(payload));
@@ -1306,7 +1290,7 @@ pub async fn chat(
                     let caption = if let Some(r) = refined {
                         r.positive
                     } else if let Some(m) = refiner_model.as_deref() {
-                        let d = match ollama::describe_image(state_clone.clone(), m, &b64).await {
+                        let d = match llm::describe_image(state_clone.clone(), m, &b64).await {
                             Ok(d) => d,
                             Err(e) => {
                                 tracing::warn!("image description failed: {e}");
@@ -1314,7 +1298,7 @@ pub async fn chat(
                             }
                         };
                         if use_comfy {
-                            ollama::evict(&state_clone, m).await;
+                            llm::evict(&state_clone, m).await;
                         }
                         d
                     } else {
@@ -1328,13 +1312,13 @@ pub async fn chat(
                         tracing::error!("failed to persist generated image: {e}");
                     }
                     let _ = tx
-                        .send(Ok(ollama::sse_json(
+                        .send(Ok(llm::sse_json(
                             "done",
                             &serde_json::json!({"conv_id": conv_id}),
                         )))
                         .await;
                 }
-                Err(ollama::ChatStreamError::Cancelled) => {
+                Err(llm::ChatStreamError::Cancelled) => {
                     // Client went away (stop button, tab close, navigation).
                     // First try the clean path — drop the placeholder row
                     // so a retry doesn't pile up half-finished bubbles.
@@ -1372,7 +1356,7 @@ pub async fn chat(
                         tracing::error!("failed to mark message errored: {persist_err}");
                     }
                     let _ = tx
-                        .send(Ok(ollama::sse_json(
+                        .send(Ok(llm::sse_json(
                             "error",
                             &serde_json::json!({"message": public}),
                         )))
@@ -1433,7 +1417,7 @@ pub async fn chat(
             }
             let mut ranked: Vec<(f32, &crate::storage::StoredChunk)> = Vec::new();
             for (model_name, group) in by_model {
-                match ollama::embed_text(&state_clone, &model_name, &rag_user_text).await {
+                match llm::embed_text(&state_clone, &model_name, &rag_user_text).await {
                     Ok(query_vec) if !query_vec.is_empty() => {
                         for ch in group {
                             ranked.push((crate::rag::cosine(&query_vec, &ch.embedding), ch));
@@ -1560,7 +1544,7 @@ pub async fn chat(
         };
         if let Some(payload) = &sources_payload {
             let _ = tx
-                .send(Ok(ollama::sse_json(
+                .send(Ok(llm::sse_json(
                     "context",
                     &serde_json::json!({ "sources": payload }),
                 )))
@@ -1576,15 +1560,20 @@ pub async fn chat(
                 },
             );
         }
+        // If the user switched chat models (e.g. Gemma 4 → Qwen 4), proactively
+        // evict the previous model so 24 GB unified-memory hosts don't spike
+        // while loading the new one. Consecutive turns on the same model are
+        // a no-op so KV caches stay hot.
+        llm::evict_if_switched(&state_clone, &model).await;
         // Race the upstream stream against `tx.closed()` so a client that
         // disconnects (stop button, navigation, tab close) tears down the
-        // reqwest stream immediately. Without this, Ollama keeps generating
+        // reqwest stream immediately. Without this, the LLM keeps generating
         // until the next chunk write hits a broken pipe — which can be a
         // multi-second hold on bigger models.
         let tx_closed = tx.clone();
         let result = tokio::select! {
-            r = ollama::stream_chat(state_clone.clone(), &model, messages, |delta| {
-                tx_for_delta.try_send(Ok(ollama::sse_delta(delta))).is_ok()
+            r = llm::stream_chat(state_clone.clone(), &model, messages, |delta| {
+                tx_for_delta.try_send(Ok(llm::sse_delta(delta))).is_ok()
             }) => r,
             _ = tx_closed.closed() => {
                 tracing::info!("chat SSE client gone — dropping upstream stream");
@@ -1623,7 +1612,7 @@ pub async fn chat(
                 if outcome.completed {
                     if let Some(stats) = outcome.stats {
                         let _ = tx
-                            .send(Ok(ollama::sse_json(
+                            .send(Ok(llm::sse_json(
                                 "stats",
                                 &serde_json::json!({
                                     "tokens": stats.tokens,
@@ -1634,7 +1623,7 @@ pub async fn chat(
                             .await;
                     }
                     let _ = tx
-                        .send(Ok(ollama::sse_json(
+                        .send(Ok(llm::sse_json(
                             "done",
                             &serde_json::json!({"conv_id": conv_id}),
                         )))
@@ -1656,9 +1645,7 @@ pub async fn chat(
                         let user_msg = user_first.clone();
                         let asst_msg = outcome.content.clone();
                         tokio::spawn(async move {
-                            match ollama::summarize_title(st.clone(), &m, &user_msg, &asst_msg)
-                                .await
-                            {
+                            match llm::summarize_title(st.clone(), &m, &user_msg, &asst_msg).await {
                                 Ok(title) if !title.is_empty() => {
                                     if let Err(e) =
                                         st.storage.set_conversation_title(&usub, &cid, &title)
@@ -1683,7 +1670,7 @@ pub async fn chat(
             Err(e) => {
                 tracing::error!("stream error: {e}");
                 let _ = tx
-                    .send(Ok(ollama::sse_json(
+                    .send(Ok(llm::sse_json(
                         "error",
                         &serde_json::json!({"message": e.to_string()}),
                     )))
@@ -1710,22 +1697,22 @@ fn storage_err(e: StorageError) -> HttpResponse {
     }
 }
 
-fn friendly_image_error(e: &ollama::ChatStreamError) -> String {
+fn friendly_image_error(e: &llm::ChatStreamError) -> String {
     match e {
-        ollama::ChatStreamError::EmptyImage => {
+        llm::ChatStreamError::EmptyImage => {
             "image generator returned no data — the upstream runner likely \
-             crashed. check ollama logs."
+             crashed. check upstream logs."
                 .to_string()
         }
-        ollama::ChatStreamError::ComfyTimeout => {
+        llm::ChatStreamError::ComfyTimeout => {
             "image edit timed out — the comfyui job didn't finish in time".to_string()
         }
-        ollama::ChatStreamError::Cancelled => {
+        llm::ChatStreamError::Cancelled => {
             // Reachable only if the friendly path is invoked for a Cancelled
             // result (it currently isn't — the handler short-circuits earlier).
             "cancelled".to_string()
         }
-        ollama::ChatStreamError::Http(err) => {
+        llm::ChatStreamError::Http(err) => {
             if err.is_timeout() {
                 "image generation timed out".to_string()
             } else if err.is_decode() {
