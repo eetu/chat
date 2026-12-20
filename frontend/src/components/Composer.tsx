@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 
+import type { McpServer } from "../api";
 import { resizeImageForUpload } from "../image";
 import { mq } from "../mq";
 import { resolveSttLang } from "../tts";
@@ -68,6 +69,7 @@ export type ComposerSend = {
   mask?: string;
   negative?: string;
   webSearch?: boolean;
+  mcpServers?: string[];
 };
 
 type Props = {
@@ -105,6 +107,8 @@ type Props = {
   /** Whether the server has a web search provider configured. Drives
    * the web-search toggle, which only appears on chat turns. */
   webSearchAvailable?: boolean;
+  /** Org + user MCP servers available to toggle for chat turns. */
+  mcpServers?: McpServer[];
   /** Available image-prompt personas. */
   personas?: Persona[];
   /**
@@ -128,6 +132,7 @@ type Props = {
 const REFINE_KEY = "chat:refineImagePrompt";
 const PERSONA_KEY = "chat:imagePersona";
 const WEB_SEARCH_KEY = "chat:webSearch";
+const MCP_SERVERS_KEY = "chat:mcpServers";
 const ATTACHMENT_MODE_KEY = "chat:attachmentMode";
 // Legacy key kept around for the one-shot migration: "1" → edit, "0" → off.
 const LEGACY_IMG2IMG_KEY = "chat:img2img";
@@ -238,6 +243,7 @@ const Composer = ({
   img2imgAvailable = false,
   voiceInAvailable = false,
   webSearchAvailable = false,
+  mcpServers = [],
   personas = [],
   suggestedSeed = null,
   ref,
@@ -379,6 +385,35 @@ const Composer = ({
       }
       return next;
     });
+  };
+  const [selectedMcp, setSelectedMcp] = useState<string[] | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(MCP_SERVERS_KEY);
+      if (raw != null) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((v): v is string => typeof v === "string");
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const effectiveMcpIds = (
+    selectedMcp ?? mcpServers.filter((s) => s.default_enabled && s.connected).map((s) => s.id)
+  ).filter((id) => mcpServers.some((s) => s.id === id && s.connected));
+  const showMcpToggle = effectiveMode === "chat" && mcpServers.length > 0;
+  const toggleMcpServer = (id: string) => {
+    const base =
+      selectedMcp ?? mcpServers.filter((s) => s.default_enabled && s.connected).map((s) => s.id);
+    const next = base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+    setSelectedMcp(next);
+    try {
+      window.localStorage.setItem(MCP_SERVERS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
   };
   const [negative, setNegative] = useState("");
   const [negativeOpen, setNegativeOpen] = useState(false);
@@ -724,6 +759,8 @@ const Composer = ({
       mask: maskPayload,
       negative: negativePayload,
       webSearch: webSearchActive || undefined,
+      mcpServers:
+        effectiveMode === "chat" && effectiveMcpIds.length > 0 ? effectiveMcpIds : undefined,
     });
     setValue("");
     setAttached([]);
@@ -1350,6 +1387,13 @@ const Composer = ({
                 </span>
               </button>
             )}
+            {showMcpToggle && (
+              <McpControl
+                servers={mcpServers}
+                enabledIds={effectiveMcpIds}
+                onToggle={toggleMcpServer}
+              />
+            )}
             {showNegativeToggle && (
               <button
                 type="button"
@@ -1772,6 +1816,218 @@ const RefineControl = ({
         )}
       </div>
     </>
+  );
+};
+
+const McpControl = ({
+  servers,
+  enabledIds,
+  onToggle,
+}: {
+  servers: McpServer[];
+  enabledIds: string[];
+  onToggle: (id: string) => void;
+}) => {
+  const theme = useTheme();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const activeCount = enabledIds.length;
+  const accent = activeCount > 0 ? theme.colors.activity.on : theme.colors.text.muted;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const returnTo =
+    typeof window !== "undefined" ? encodeURIComponent(window.location.pathname) : "%2F";
+
+  return (
+    <div ref={wrapRef} css={{ position: "relative", display: "inline-flex" }}>
+      <button
+        type="button"
+        aria-label="mcp tools"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={
+          activeCount > 0
+            ? `${activeCount} MCP server${activeCount === 1 ? "" : "s"} active`
+            : "enable MCP tools"
+        }
+        onClick={() => setOpen((v) => !v)}
+        css={{ ...composerSubButtonCss(theme), color: accent, position: "relative" }}
+      >
+        <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
+          extension
+        </span>
+        {activeCount > 0 && (
+          <span
+            css={{
+              position: "absolute",
+              top: 2,
+              right: 2,
+              minWidth: 14,
+              height: 14,
+              borderRadius: 999,
+              background: theme.colors.activity.on,
+              color: "#fff",
+              fontSize: 9,
+              fontWeight: 700,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "0 3px",
+            }}
+          >
+            {activeCount}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          css={{
+            position: "absolute",
+            bottom: "calc(100% + 8px)",
+            left: 0,
+            minWidth: 260,
+            maxWidth: "min(360px, calc(100vw - 24px))",
+            padding: 6,
+            borderRadius: 12,
+            border: `1px solid ${theme.colors.border}`,
+            background: theme.colors.background.main,
+            boxShadow: theme.shadows.main,
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+            zIndex: 20,
+          }}
+        >
+          <span
+            css={{
+              ...theme.typography.caption,
+              color: theme.colors.text.muted,
+              fontFamily: theme.fonts.heading,
+              padding: "4px 10px",
+            }}
+          >
+            mcp servers
+          </span>
+          {servers.map((s) => {
+            const enabled = enabledIds.includes(s.id);
+            return (
+              <div
+                key={s.id}
+                css={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  "&:hover": { background: theme.colors.background.light },
+                }}
+              >
+                {s.connected ? (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={enabled}
+                    onClick={() => onToggle(s.id)}
+                    css={{
+                      border: "none",
+                      background: "transparent",
+                      padding: 0,
+                      flex: 1,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      cursor: "pointer",
+                      color: theme.colors.text.main,
+                      textAlign: "left",
+                    }}
+                  >
+                    <span css={{ ...theme.typography.body2, fontWeight: enabled ? 600 : 400 }}>
+                      {s.name}
+                    </span>
+                    <span
+                      className="material-symbols-outlined"
+                      css={{
+                        fontSize: 26,
+                        color: enabled ? theme.colors.activity.on : theme.colors.text.muted,
+                      }}
+                    >
+                      {enabled ? "toggle_on" : "toggle_off"}
+                    </span>
+                  </button>
+                ) : (
+                  <>
+                    <span
+                      css={{
+                        ...theme.typography.body2,
+                        color: theme.colors.text.muted,
+                        flex: 1,
+                      }}
+                    >
+                      {s.name}
+                    </span>
+                    {s.auth_type === "oauth" ? (
+                      <a
+                        href={`/api/mcp/servers/${encodeURIComponent(s.id)}/oauth/start?return_to=${returnTo}`}
+                        css={{
+                          ...theme.typography.caption,
+                          fontFamily: theme.fonts.heading,
+                          color: theme.colors.activity.on,
+                          textDecoration: "none",
+                          "&:hover": { textDecoration: "underline" },
+                        }}
+                      >
+                        connect
+                      </a>
+                    ) : (
+                      <span css={{ ...theme.typography.caption, color: theme.colors.text.muted }}>
+                        not configured
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+          <div css={{ height: 1, background: theme.colors.border, margin: "4px 0" }} />
+          <a
+            href="/settings"
+            css={{
+              ...theme.typography.caption,
+              fontFamily: theme.fonts.heading,
+              color: theme.colors.text.muted,
+              textDecoration: "none",
+              padding: "6px 10px",
+              borderRadius: 8,
+              "&:hover": {
+                background: theme.colors.background.light,
+                color: theme.colors.text.main,
+              },
+            }}
+          >
+            manage servers in settings →
+          </a>
+        </div>
+      )}
+    </div>
   );
 };
 

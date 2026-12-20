@@ -1792,6 +1792,8 @@ mod tests {
             active_prompts: std::sync::Mutex::new(std::collections::HashSet::new()),
             last_chat_model: tokio::sync::Mutex::new(None),
             anthropic_models: std::sync::Mutex::new(std::collections::HashSet::new()),
+            mcp_oauth_pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            mcp_confirmations: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -1821,6 +1823,8 @@ mod tests {
             active_prompts: std::sync::Mutex::new(std::collections::HashSet::new()),
             last_chat_model: tokio::sync::Mutex::new(None),
             anthropic_models: std::sync::Mutex::new(initial),
+            mcp_oauth_pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            mcp_confirmations: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -2250,6 +2254,8 @@ mod tests {
             active_prompts: std::sync::Mutex::new(std::collections::HashSet::new()),
             last_chat_model: tokio::sync::Mutex::new(None),
             anthropic_models: std::sync::Mutex::new(std::collections::HashSet::new()),
+            mcp_oauth_pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            mcp_confirmations: std::sync::Mutex::new(std::collections::HashMap::new()),
         });
 
         evict_if_switched(&state, "mlx-community/gemma-4-26b-a4b-4bit").await;

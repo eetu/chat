@@ -2,9 +2,11 @@ pub mod auth;
 pub mod comfyui;
 pub mod handlers;
 pub mod handlers_api;
+pub mod handlers_mcp;
 pub mod image_buffer;
 pub mod image_kind;
 pub mod llm;
+pub mod mcp_client;
 pub mod oidc;
 pub mod personas;
 pub mod rag;
@@ -126,6 +128,10 @@ pub struct AppState {
     /// Model IDs known to belong to the configured Anthropic provider
     /// (seeded from `ANTHROPIC_MODELS` and refreshed on `list_models`).
     pub anthropic_models: std::sync::Mutex<HashSet<String>>,
+    /// In-flight MCP OAuth 2.1 PKCE flows keyed by `state` token.
+    pub mcp_oauth_pending: std::sync::Mutex<HashMap<String, mcp_client::PendingOAuth>>,
+    /// In-flight write-tool confirmations waiting on user Allow / Deny.
+    pub mcp_confirmations: std::sync::Mutex<HashMap<String, mcp_client::PendingConfirmation>>,
 }
 
 pub fn create_app(
@@ -255,6 +261,39 @@ pub fn create_app(
                         .app_data(web::JsonConfig::default().limit(3 * 1024 * 1024))
                         .route(web::post().to(handlers::chat)),
                 )
+                .route(
+                    "/chat/tool-confirm/{id}",
+                    web::post().to(handlers_mcp::confirm_tool),
+                )
+                .service(
+                    web::scope("/mcp")
+                        .route(
+                            "/oauth/callback",
+                            web::get().to(handlers_mcp::oauth_callback),
+                        )
+                        .route("/servers", web::get().to(handlers_mcp::list_servers))
+                        .route("/servers", web::post().to(handlers_mcp::create_server))
+                        .route(
+                            "/servers/{id}",
+                            web::patch().to(handlers_mcp::update_server),
+                        )
+                        .route(
+                            "/servers/{id}",
+                            web::delete().to(handlers_mcp::delete_server),
+                        )
+                        .route(
+                            "/servers/{id}/test",
+                            web::post().to(handlers_mcp::test_server),
+                        )
+                        .route(
+                            "/servers/{id}/disconnect",
+                            web::post().to(handlers_mcp::disconnect_server),
+                        )
+                        .route(
+                            "/servers/{id}/oauth/start",
+                            web::get().to(handlers_mcp::oauth_start),
+                        ),
+                )
                 .service(
                     // Audio uploads can exceed the default 256kB body cap
                     // — a one-minute opus clip lands around 200–600 kB,
@@ -342,6 +381,8 @@ pub async fn run_server() -> std::io::Result<()> {
         active_prompts: std::sync::Mutex::new(HashSet::new()),
         last_chat_model: Mutex::new(None),
         anthropic_models: std::sync::Mutex::new(initial_anthropic),
+        mcp_oauth_pending: std::sync::Mutex::new(HashMap::new()),
+        mcp_confirmations: std::sync::Mutex::new(HashMap::new()),
     });
 
     // Image generation can take >1 minute. Anything older than 5 still
@@ -380,5 +421,7 @@ pub fn create_test_state() -> Arc<AppState> {
         active_prompts: std::sync::Mutex::new(HashSet::new()),
         last_chat_model: Mutex::new(None),
         anthropic_models: std::sync::Mutex::new(HashSet::new()),
+        mcp_oauth_pending: std::sync::Mutex::new(HashMap::new()),
+        mcp_confirmations: std::sync::Mutex::new(HashMap::new()),
     })
 }

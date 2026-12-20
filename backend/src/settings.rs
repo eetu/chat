@@ -1,5 +1,50 @@
 use std::env;
 
+use serde::{Deserialize, Serialize};
+
+/// Authentication mode for an upstream MCP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum McpAuthType {
+    #[default]
+    None,
+    Bearer,
+    OAuth,
+}
+
+impl McpAuthType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Bearer => "bearer",
+            Self::OAuth => "oauth",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" | "" => Some(Self::None),
+            "bearer" => Some(Self::Bearer),
+            "oauth" => Some(Self::OAuth),
+            _ => None,
+        }
+    }
+}
+
+/// Org-wide MCP server configured server-side via `MCP_SERVERS` JSON env var.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OrgMcpServer {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub auth: McpAuthType,
+    #[serde(default)]
+    pub bearer_token: Option<String>,
+    #[serde(default)]
+    pub default_enabled: bool,
+}
+
 /// How the backend asks the LLM host to unload a resident model before
 /// invoking ComfyUI (necessary on 24 GB Apple Silicon where an LLM and a
 /// diffusion pipeline don't fit together).
@@ -146,6 +191,16 @@ pub struct Settings {
     /// search query, so follow-ups ("what about the second one?")
     /// still search sensibly. When unset the raw turn is the query.
     pub web_search_query_model: Option<String>,
+    /// Org-wide MCP servers configured via `MCP_SERVERS` JSON env var.
+    pub mcp_servers: Vec<OrgMcpServer>,
+    /// Allow user-added custom MCP server URLs to point to private/LAN
+    /// addresses (`MCP_ALLOW_PRIVATE_URLS=1`). Org env servers are always
+    /// trusted regardless of this flag.
+    pub mcp_allow_private_urls: bool,
+    /// Optional public origin of this chat deployment (`PUBLIC_URL`, e.g.
+    /// `https://chat.anarkisti.com`). Used to construct OAuth callback URLs
+    /// for MCP servers; falls back to the origin of `OIDC_REDIRECT_URL`.
+    pub public_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -179,6 +234,19 @@ impl Settings {
 
     pub fn has_anthropic(&self) -> bool {
         self.anthropic_api_key.is_some()
+    }
+
+    /// Public origin (`scheme://host[:port]`, no trailing slash) for building
+    /// OAuth callback URLs. Prefers `PUBLIC_URL`, then the origin of
+    /// `OIDC_REDIRECT_URL`.
+    pub fn configured_public_origin(&self) -> Option<String> {
+        let candidate = self
+            .public_url
+            .as_deref()
+            .or_else(|| self.oidc.as_ref().map(|o| o.redirect_url.as_str()))?;
+        let parsed = url::Url::parse(candidate).ok()?;
+        let origin = parsed.origin().ascii_serialization();
+        (origin != "null").then_some(origin)
     }
 
     pub fn from_env() -> Self {
@@ -328,6 +396,21 @@ impl Settings {
             .ok()
             .filter(|s| !s.is_empty());
 
+        let mcp_servers: Vec<OrgMcpServer> = match env::var("MCP_SERVERS") {
+            Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str(&raw) {
+                Ok(list) => list,
+                Err(e) => {
+                    tracing::error!("invalid MCP_SERVERS JSON (ignoring): {e}");
+                    Vec::new()
+                }
+            },
+            _ => Vec::new(),
+        };
+        let mcp_allow_private_urls = env::var("MCP_ALLOW_PRIVATE_URLS")
+            .map(|v| v == "1" || v == "true")
+            .unwrap_or(false);
+        let public_url = env::var("PUBLIC_URL").ok().filter(|s| !s.is_empty());
+
         let oidc = match (
             env::var("OIDC_ISSUER"),
             env::var("OIDC_CLIENT_ID"),
@@ -384,6 +467,9 @@ impl Settings {
             web_search_fetch_count,
             web_search_max_page_bytes,
             web_search_query_model,
+            mcp_servers,
+            mcp_allow_private_urls,
+            public_url,
         }
     }
 
@@ -425,6 +511,9 @@ impl Settings {
             web_search_fetch_count: 3,
             web_search_max_page_bytes: 512 * 1024,
             web_search_query_model: None,
+            mcp_servers: Vec::new(),
+            mcp_allow_private_urls: true,
+            public_url: Some("https://chat.example.test".into()),
         }
     }
 }

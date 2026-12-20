@@ -48,6 +48,27 @@ pub struct Document {
 }
 
 #[derive(Debug, Clone)]
+pub struct StoredMcpServer {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub auth_type: String,
+    pub bearer_enc: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct StoredMcpOAuthToken {
+    pub server_id: String,
+    pub token_endpoint: String,
+    pub client_id: String,
+    pub client_secret_enc: Option<String>,
+    pub access_token_enc: String,
+    pub refresh_token_enc: Option<String>,
+    pub expires_at: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
 pub struct StoredChunk {
     pub document_id: i64,
     pub document_name: String,
@@ -153,6 +174,29 @@ impl Storage {
             );
             CREATE INDEX IF NOT EXISTS document_chunks_doc
                 ON document_chunks(document_id);
+            CREATE TABLE IF NOT EXISTS mcp_servers (
+                id TEXT PRIMARY KEY,
+                user_sub TEXT NOT NULL REFERENCES users(sub) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL,
+                auth_type TEXT NOT NULL DEFAULT 'none',
+                bearer_enc TEXT,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS mcp_servers_user
+                ON mcp_servers(user_sub, created_at);
+            CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+                user_sub TEXT NOT NULL REFERENCES users(sub) ON DELETE CASCADE,
+                server_id TEXT NOT NULL,
+                token_endpoint TEXT NOT NULL,
+                client_id TEXT NOT NULL,
+                client_secret_enc TEXT,
+                access_token_enc TEXT NOT NULL,
+                refresh_token_enc TEXT,
+                expires_at INTEGER,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (user_sub, server_id)
+            );
             "#,
         )?;
         // Idempotent migration for pre-attachments databases. SQLite's
@@ -852,6 +896,257 @@ impl Storage {
             })
         })?;
         rows.collect::<Result<_, _>>().map_err(Into::into)
+    }
+
+    pub fn list_user_mcp_servers(
+        &self,
+        user_sub: &str,
+    ) -> Result<Vec<StoredMcpServer>, StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, url, auth_type, bearer_enc, created_at
+             FROM mcp_servers
+             WHERE user_sub = ?1
+             ORDER BY created_at ASC",
+        )?;
+        let rows = stmt.query_map([user_sub], |row| {
+            Ok(StoredMcpServer {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                url: row.get(2)?,
+                auth_type: row.get(3)?,
+                bearer_enc: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })?;
+        rows.collect::<Result<_, _>>().map_err(Into::into)
+    }
+
+    pub fn get_user_mcp_server(
+        &self,
+        user_sub: &str,
+        id: &str,
+    ) -> Result<StoredMcpServer, StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let row: Option<(StoredMcpServer, String)> = conn
+            .query_row(
+                "SELECT id, name, url, auth_type, bearer_enc, created_at, user_sub
+                 FROM mcp_servers WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok((
+                        StoredMcpServer {
+                            id: r.get(0)?,
+                            name: r.get(1)?,
+                            url: r.get(2)?,
+                            auth_type: r.get(3)?,
+                            bearer_enc: r.get(4)?,
+                            created_at: r.get(5)?,
+                        },
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        match row {
+            None => Err(StorageError::NotFound),
+            Some((_, owner)) if owner != user_sub => Err(StorageError::Forbidden),
+            Some((server, _)) => Ok(server),
+        }
+    }
+
+    pub fn create_user_mcp_server(
+        &self,
+        user_sub: &str,
+        name: &str,
+        url: &str,
+        auth_type: &str,
+        bearer_enc: Option<&str>,
+    ) -> Result<StoredMcpServer, StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let now = Utc::now().timestamp();
+        let id = format!("usr-{}", Uuid::new_v4().simple());
+        conn.execute(
+            "INSERT INTO mcp_servers(id, user_sub, name, url, auth_type, bearer_enc, created_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, user_sub, name, url, auth_type, bearer_enc, now],
+        )?;
+        Ok(StoredMcpServer {
+            id,
+            name: name.to_string(),
+            url: url.to_string(),
+            auth_type: auth_type.to_string(),
+            bearer_enc: bearer_enc.map(str::to_string),
+            created_at: now,
+        })
+    }
+
+    pub fn update_user_mcp_server(
+        &self,
+        user_sub: &str,
+        id: &str,
+        name: &str,
+        url: &str,
+        auth_type: &str,
+        bearer_enc: Option<Option<&str>>,
+    ) -> Result<StoredMcpServer, StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let owner: Option<String> = conn
+            .query_row(
+                "SELECT user_sub FROM mcp_servers WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match owner {
+            None => return Err(StorageError::NotFound),
+            Some(ref o) if o != user_sub => return Err(StorageError::Forbidden),
+            Some(_) => {}
+        }
+        match bearer_enc {
+            Some(val) => {
+                conn.execute(
+                    "UPDATE mcp_servers SET name = ?1, url = ?2, auth_type = ?3, bearer_enc = ?4
+                     WHERE id = ?5 AND user_sub = ?6",
+                    params![name, url, auth_type, val, id, user_sub],
+                )?;
+            }
+            None => {
+                conn.execute(
+                    "UPDATE mcp_servers SET name = ?1, url = ?2, auth_type = ?3
+                     WHERE id = ?4 AND user_sub = ?5",
+                    params![name, url, auth_type, id, user_sub],
+                )?;
+            }
+        }
+        let row = conn.query_row(
+            "SELECT id, name, url, auth_type, bearer_enc, created_at
+             FROM mcp_servers WHERE id = ?1",
+            [id],
+            |r| {
+                Ok(StoredMcpServer {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    url: r.get(2)?,
+                    auth_type: r.get(3)?,
+                    bearer_enc: r.get(4)?,
+                    created_at: r.get(5)?,
+                })
+            },
+        )?;
+        Ok(row)
+    }
+
+    pub fn delete_user_mcp_server(&self, user_sub: &str, id: &str) -> Result<(), StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let owner: Option<String> = conn
+            .query_row(
+                "SELECT user_sub FROM mcp_servers WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match owner {
+            None => return Err(StorageError::NotFound),
+            Some(ref o) if o != user_sub => return Err(StorageError::Forbidden),
+            Some(_) => {}
+        }
+        conn.execute(
+            "DELETE FROM mcp_oauth_tokens WHERE user_sub = ?1 AND server_id = ?2",
+            params![user_sub, id],
+        )?;
+        conn.execute(
+            "DELETE FROM mcp_servers WHERE id = ?1 AND user_sub = ?2",
+            params![id, user_sub],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_mcp_oauth_token(
+        &self,
+        user_sub: &str,
+        server_id: &str,
+    ) -> Result<Option<StoredMcpOAuthToken>, StorageError> {
+        let conn = self.inner.lock().unwrap();
+        conn.query_row(
+            "SELECT server_id, token_endpoint, client_id, client_secret_enc,
+                    access_token_enc, refresh_token_enc, expires_at
+             FROM mcp_oauth_tokens
+             WHERE user_sub = ?1 AND server_id = ?2",
+            params![user_sub, server_id],
+            |r| {
+                Ok(StoredMcpOAuthToken {
+                    server_id: r.get(0)?,
+                    token_endpoint: r.get(1)?,
+                    client_id: r.get(2)?,
+                    client_secret_enc: r.get(3)?,
+                    access_token_enc: r.get(4)?,
+                    refresh_token_enc: r.get(5)?,
+                    expires_at: r.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn list_connected_mcp_server_ids(
+        &self,
+        user_sub: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT server_id FROM mcp_oauth_tokens WHERE user_sub = ?1")?;
+        let rows = stmt.query_map([user_sub], |r| r.get(0))?;
+        rows.collect::<Result<_, _>>().map_err(Into::into)
+    }
+
+    pub fn upsert_mcp_oauth_token(
+        &self,
+        user_sub: &str,
+        token: &StoredMcpOAuthToken,
+    ) -> Result<(), StorageError> {
+        let conn = self.inner.lock().unwrap();
+        let now = Utc::now().timestamp();
+        conn.execute(
+            "INSERT INTO mcp_oauth_tokens(
+                 user_sub, server_id, token_endpoint, client_id, client_secret_enc,
+                 access_token_enc, refresh_token_enc, expires_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(user_sub, server_id) DO UPDATE SET
+                 token_endpoint = excluded.token_endpoint,
+                 client_id = excluded.client_id,
+                 client_secret_enc = excluded.client_secret_enc,
+                 access_token_enc = excluded.access_token_enc,
+                 refresh_token_enc = excluded.refresh_token_enc,
+                 expires_at = excluded.expires_at,
+                 updated_at = excluded.updated_at",
+            params![
+                user_sub,
+                token.server_id,
+                token.token_endpoint,
+                token.client_id,
+                token.client_secret_enc,
+                token.access_token_enc,
+                token.refresh_token_enc,
+                token.expires_at,
+                now,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_mcp_oauth_token(
+        &self,
+        user_sub: &str,
+        server_id: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.inner.lock().unwrap();
+        conn.execute(
+            "DELETE FROM mcp_oauth_tokens WHERE user_sub = ?1 AND server_id = ?2",
+            params![user_sub, server_id],
+        )?;
+        Ok(())
     }
 
     /// Remove a user and everything that depends on them. FK cascades

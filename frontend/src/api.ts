@@ -64,6 +64,43 @@ export type Status = {
   web_search_available: boolean;
 };
 
+export type McpAuthType = "none" | "bearer" | "oauth";
+
+export type McpServer = {
+  id: string;
+  name: string;
+  url: string;
+  scope: "org" | "user";
+  auth_type: McpAuthType;
+  connected: boolean;
+  default_enabled: boolean;
+};
+
+export type McpTestResult = {
+  ok: boolean;
+  server_name?: string;
+  tool_count?: number;
+  tools?: Array<{
+    name: string;
+    description: string;
+    read_only: boolean;
+    destructive: boolean;
+  }>;
+  needs_auth?: boolean;
+  error?: string;
+};
+
+export type ToolActivity = {
+  id: string;
+  server_name: string;
+  tool: string;
+  arguments?: unknown;
+  status: "running" | "confirm" | "done" | "error" | "denied";
+  confirm_id?: string;
+  destructive?: boolean;
+  preview?: string;
+};
+
 export type Document = {
   id: number;
   name: string;
@@ -179,6 +216,48 @@ export const api = {
     }).then((r) => {
       if (!r.ok) throw new Error(`${r.status}`);
     }),
+  listMcpServers: () =>
+    fetch("/api/mcp/servers", { credentials: "include" }).then(json<{ servers: McpServer[] }>),
+  createMcpServer: (body: {
+    name: string;
+    url: string;
+    auth_type: McpAuthType;
+    bearer_token?: string;
+  }) =>
+    fetch("/api/mcp/servers", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(json<McpServer>),
+  deleteMcpServer: (id: string) =>
+    fetch(`/api/mcp/servers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      credentials: "include",
+    }).then((r) => {
+      if (!r.ok) throw new Error(`${r.status}`);
+    }),
+  disconnectMcpServer: (id: string) =>
+    fetch(`/api/mcp/servers/${encodeURIComponent(id)}/disconnect`, {
+      method: "POST",
+      credentials: "include",
+    }).then((r) => {
+      if (!r.ok) throw new Error(`${r.status}`);
+    }),
+  testMcpServer: (id: string) =>
+    fetch(`/api/mcp/servers/${encodeURIComponent(id)}/test`, {
+      method: "POST",
+      credentials: "include",
+    }).then(json<McpTestResult>),
+  confirmToolCall: (confirmId: string, approve: boolean) =>
+    fetch(`/api/chat/tool-confirm/${encodeURIComponent(confirmId)}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ approve }),
+    }).then((r) => {
+      if (!r.ok) throw new Error(`${r.status}`);
+    }),
 };
 
 export type ChatStreamEvent =
@@ -204,7 +283,38 @@ export type ChatStreamEvent =
   /** Text-mode only: retrieval consulted the listed sources — uploaded
    * documents, live web results, or both — and injected them as system
    * context. Fired once per turn before the first delta. */
-  | { type: "context"; sources: Source[] };
+  | { type: "context"; sources: Source[] }
+  /** MCP tool invocation started during a text turn. */
+  | {
+      type: "tool_call";
+      id: string;
+      server_id: string;
+      server_name: string;
+      tool: string;
+      arguments: unknown;
+      read_only: boolean;
+      destructive: boolean;
+    }
+  /** Non-read-only MCP tool paused awaiting user Allow / Deny. */
+  | {
+      type: "tool_confirm";
+      confirm_id: string;
+      call_id: string;
+      server_name: string;
+      tool: string;
+      arguments: unknown;
+      destructive: boolean;
+    }
+  /** MCP tool execution finished (or was declined). */
+  | {
+      type: "tool_result";
+      id: string;
+      server_name: string;
+      tool: string;
+      ok: boolean;
+      denied?: boolean;
+      preview?: string;
+    };
 
 /**
  * POST /api/chat and parse the SSE response stream produced by actix-web-lab.
@@ -243,6 +353,8 @@ export async function* streamChat(
      * context. A modifier on chat mode — ignored for image turns and on
      * deploys with no search provider configured. */
     web_search?: boolean;
+    /** IDs of connected MCP servers enabled for this turn. */
+    mcp_servers?: string[];
   },
   signal?: AbortSignal,
 ): AsyncGenerator<ChatStreamEvent> {
@@ -360,6 +472,52 @@ function parseFrame(frame: string): ChatStreamEvent | null {
     try {
       const parsed = JSON.parse(data) as { mime: string; b64: string };
       return { type: "preview", mime: parsed.mime, b64: parsed.b64 };
+    } catch {
+      return null;
+    }
+  }
+  if (event === "tool_call") {
+    try {
+      const parsed = JSON.parse(data) as {
+        id: string;
+        server_id: string;
+        server_name: string;
+        tool: string;
+        arguments: unknown;
+        read_only: boolean;
+        destructive: boolean;
+      };
+      return { type: "tool_call", ...parsed };
+    } catch {
+      return null;
+    }
+  }
+  if (event === "tool_confirm") {
+    try {
+      const parsed = JSON.parse(data) as {
+        confirm_id: string;
+        call_id: string;
+        server_name: string;
+        tool: string;
+        arguments: unknown;
+        destructive: boolean;
+      };
+      return { type: "tool_confirm", ...parsed };
+    } catch {
+      return null;
+    }
+  }
+  if (event === "tool_result") {
+    try {
+      const parsed = JSON.parse(data) as {
+        id: string;
+        server_name: string;
+        tool: string;
+        ok: boolean;
+        denied?: boolean;
+        preview?: string;
+      };
+      return { type: "tool_result", ...parsed };
     } catch {
       return null;
     }

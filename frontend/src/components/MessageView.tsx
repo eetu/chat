@@ -2,7 +2,7 @@ import { type Theme, useTheme } from "@emotion/react";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 
-import { api, imageUrl, type Message, maskUrl, type Source } from "../api";
+import { api, imageUrl, type Message, maskUrl, type Source, type ToolActivity } from "../api";
 import { markdownToSpeech, normalizeVoices, pickVoice, readVoiceOverride } from "../tts";
 import Markdown from "./Markdown";
 import TypingIndicator from "./TypingIndicator";
@@ -32,6 +32,9 @@ type DisplayMessage = Pick<Message, "role" | "content" | "sources"> & {
    * server-side; only present on the most recent assistant turn this
    * session. */
   stats?: { tokens: number; prompt_tokens: number; tokens_per_sec: number };
+  /** MCP tool invocations executed during this turn (in-memory for the
+   * current session). */
+  toolCalls?: ToolActivity[];
 };
 
 type Props = {
@@ -480,6 +483,9 @@ const MessageView = ({
           generation failed
         </div>
       )}
+      {msg.toolCalls && msg.toolCalls.length > 0 && (
+        <ToolCallsBlock calls={msg.toolCalls} theme={theme} />
+      )}
       {hasContent &&
         (isError ? (
           <div
@@ -505,7 +511,11 @@ const MessageView = ({
           busy={busy}
         />
       )}
-      {!hasContent && !hasImages && !isPending && !isError && <TypingIndicator />}
+      {!hasContent &&
+        !hasImages &&
+        !isPending &&
+        !isError &&
+        (!msg.toolCalls || msg.toolCalls.length === 0) && <TypingIndicator />}
       {showActions && (
         <MessageActions
           msg={msg}
@@ -520,6 +530,204 @@ const MessageView = ({
         />
       )}
       {lightbox}
+    </div>
+  );
+};
+
+const ToolCallsBlock = ({ calls, theme }: { calls: ToolActivity[]; theme: Theme }) => {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [responding, setResponding] = useState<Record<string, boolean>>({});
+
+  const respond = async (confirmId: string, approve: boolean) => {
+    setResponding((prev) => ({ ...prev, [confirmId]: true }));
+    try {
+      await api.confirmToolCall(confirmId, approve);
+    } catch (e) {
+      console.error("tool confirm failed", e);
+    } finally {
+      setResponding((prev) => ({ ...prev, [confirmId]: false }));
+    }
+  };
+
+  return (
+    <div css={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 4 }}>
+      {calls.map((c) => {
+        const isOpen = !!expanded[c.id] || c.status === "confirm";
+        const icon =
+          c.status === "running"
+            ? "progress_activity"
+            : c.status === "confirm"
+              ? "gpp_maybe"
+              : c.status === "done"
+                ? "check_circle"
+                : c.status === "denied"
+                  ? "block"
+                  : "error";
+        const color =
+          c.status === "error" || c.status === "denied"
+            ? theme.colors.error
+            : c.status === "confirm"
+              ? theme.colors.activity.on
+              : theme.colors.text.muted;
+        const argsStr =
+          c.arguments !== undefined && c.arguments !== null
+            ? JSON.stringify(c.arguments, null, 2)
+            : "";
+
+        return (
+          <div
+            key={c.id}
+            css={{
+              border: `1px solid ${c.status === "confirm" ? theme.colors.activity.on : theme.colors.border}`,
+              borderRadius: 8,
+              background: theme.colors.background.light,
+              padding: "6px 10px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => ({ ...prev, [c.id]: !prev[c.id] }))}
+              css={{
+                border: "none",
+                background: "transparent",
+                padding: 0,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                textAlign: "left",
+                color: theme.colors.text.main,
+                ...theme.typography.caption,
+              }}
+            >
+              <span className="material-symbols-outlined" css={{ fontSize: 16, color }}>
+                {icon}
+              </span>
+              <span css={{ fontFamily: theme.fonts.heading, fontWeight: 600 }}>
+                {c.server_name}
+              </span>
+              <span css={{ color: theme.colors.text.muted }}>·</span>
+              <span
+                css={{
+                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
+                }}
+              >
+                {c.tool}
+              </span>
+              <span
+                css={{
+                  marginLeft: "auto",
+                  color: theme.colors.text.muted,
+                  fontSize: 11,
+                }}
+              >
+                {c.status === "running"
+                  ? "running…"
+                  : c.status === "confirm"
+                    ? "awaiting approval"
+                    : c.status === "denied"
+                      ? "declined"
+                      : c.status === "error"
+                        ? "error"
+                        : isOpen
+                          ? "hide"
+                          : "details"}
+              </span>
+            </button>
+            {isOpen && (
+              <div css={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {argsStr && argsStr !== "{}" && (
+                  <pre
+                    css={{
+                      margin: 0,
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      background: theme.colors.background.main,
+                      border: `1px solid ${theme.colors.border}`,
+                      fontSize: 11,
+                      overflowX: "auto",
+                      maxHeight: 160,
+                      color: theme.colors.text.muted,
+                    }}
+                  >
+                    {argsStr}
+                  </pre>
+                )}
+                {c.preview && (
+                  <div
+                    css={{
+                      ...theme.typography.caption,
+                      color: c.status === "error" ? theme.colors.error : theme.colors.text.muted,
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                      maxHeight: 120,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {c.preview}
+                  </div>
+                )}
+              </div>
+            )}
+            {c.status === "confirm" && c.confirm_id && (
+              <div
+                css={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  paddingTop: 2,
+                }}
+              >
+                <span css={{ ...theme.typography.caption, color: theme.colors.text.muted }}>
+                  {c.destructive
+                    ? "destructive action — allow this tool to run?"
+                    : "write action — allow this tool to run?"}
+                </span>
+                <div css={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    disabled={!!responding[c.confirm_id]}
+                    onClick={() => void respond(c.confirm_id!, false)}
+                    css={{
+                      ...theme.typography.caption,
+                      fontFamily: theme.fonts.heading,
+                      padding: "4px 10px",
+                      borderRadius: 6,
+                      border: `1px solid ${theme.colors.border}`,
+                      background: "transparent",
+                      color: theme.colors.text.muted,
+                      cursor: "pointer",
+                    }}
+                  >
+                    deny
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!responding[c.confirm_id]}
+                    onClick={() => void respond(c.confirm_id!, true)}
+                    css={{
+                      ...theme.typography.caption,
+                      fontFamily: theme.fonts.heading,
+                      padding: "4px 10px",
+                      borderRadius: 6,
+                      border: `1px solid ${c.destructive ? theme.colors.error : theme.colors.activity.on}`,
+                      background: c.destructive ? theme.colors.error : theme.colors.activity.on,
+                      color: "#fff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    allow
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 };
