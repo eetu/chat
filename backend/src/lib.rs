@@ -4,8 +4,8 @@ pub mod handlers;
 pub mod handlers_api;
 pub mod image_buffer;
 pub mod image_kind;
+pub mod llm;
 pub mod oidc;
-pub mod ollama;
 pub mod personas;
 pub mod rag;
 pub mod ratelimit;
@@ -46,8 +46,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
+use llm::ModelCapabilities;
 use oidc::OidcLazy;
-use ollama::ModelCapabilities;
 use ratelimit::RateLimiter;
 use settings::Settings;
 use storage::Storage;
@@ -118,6 +118,11 @@ pub struct AppState {
     /// only ever touch a job we own. `std::sync::Mutex` — locked only for
     /// quick insert/remove/snapshot, never held across `.await`.
     pub active_prompts: std::sync::Mutex<HashSet<String>>,
+    /// Most recent chat model sent to the LLM upstream. When a subsequent
+    /// chat turn switches to a different model (e.g. Gemma 4 → Qwen 4),
+    /// `llm::evict_if_switched` proactively unloads the previous model so
+    /// 24 GB unified-memory hosts don't spike or swap before LRU kicks in.
+    pub last_chat_model: Mutex<Option<String>>,
 }
 
 pub fn create_app(
@@ -331,6 +336,7 @@ pub async fn run_server() -> std::io::Result<()> {
         image_buffer: image_buffer::ImageBuffer::new(),
         embed_models_available: Mutex::new(None),
         active_prompts: std::sync::Mutex::new(HashSet::new()),
+        last_chat_model: Mutex::new(None),
     });
 
     // Image generation can take >1 minute. Anything older than 5 still
@@ -367,5 +373,6 @@ pub fn create_test_state() -> Arc<AppState> {
         image_buffer: image_buffer::ImageBuffer::new(),
         embed_models_available: Mutex::new(None),
         active_prompts: std::sync::Mutex::new(HashSet::new()),
+        last_chat_model: Mutex::new(None),
     })
 }

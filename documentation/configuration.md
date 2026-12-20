@@ -41,10 +41,16 @@ become someone else, which helps when you test with several users.
 
 ## Models
 
+chat talks to any OpenAI-compatible (`/v1/*`) LLM server (oMLX, Ollama, vLLM, etc.).
+`OLLAMA_URL` and `OLLAMA_MODEL` remain supported as aliases for `LLM_URL` and `LLM_MODEL`.
+
 | Variable | Default | Purpose |
 |---|---|---|
-| `OLLAMA_URL` | `http://localhost:11434` | Ollama's address |
-| `OLLAMA_MODEL` | unset | Use this model for every chat, whatever the user picks |
+| `LLM_URL` | `http://localhost:11434` | Upstream base URL (with or without `/v1`). Falls back to `OLLAMA_URL`. |
+| `LLM_API_KEY` | unset | Optional Bearer token sent to the LLM upstream |
+| `LLM_MODEL` | unset | Use this model for every chat, whatever the user picks. Falls back to `OLLAMA_MODEL`. |
+| `LLM_EVICT_MODE` | `auto` | How to unload models before ComfyUI runs: `auto` (oMLX then Ollama), `omlx`, `ollama`, or `none` |
+| `LLM_VISION_MODELS` | unset | Comma-separated substrings (or `*`) marking vision-capable models when `/v1/models` does not report capabilities |
 
 ## Companion services
 
@@ -85,8 +91,8 @@ Previews during a render appear only if ComfyUI was started with `--preview-meth
 
 ## Documents
 
-Documents are available when Ollama has at least one embedding model, and each user picks
-one in the settings page when uploading.
+Documents are available when the LLM upstream exposes at least one embedding model, and
+each user picks one in the settings page when uploading.
 
 | Variable | Default | Purpose |
 |---|---|---|

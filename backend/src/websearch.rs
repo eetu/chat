@@ -24,7 +24,7 @@ use daedra::tools::backend::SearchProvider;
 use daedra::types::{SafeSearchLevel, SearchArgs, SearchOptions};
 use futures_util::StreamExt;
 
-use crate::ollama::ChatMessage;
+use crate::llm::ChatMessage;
 use crate::AppState;
 
 /// The backend chain, built once and reused.
@@ -403,30 +403,8 @@ pub async fn refine_query(
         },
     ];
 
-    let url = format!(
-        "{}/api/chat",
-        state.settings.ollama_url.trim_end_matches('/')
-    );
-    let body = serde_json::json!({
-        "model": model,
-        "messages": messages,
-        "stream": false,
-    });
-
-    let res = state
-        .http_client
-        .post(&url)
-        .json(&body)
-        .send()
-        .await?
-        .error_for_status()?;
-
-    #[derive(serde::Deserialize)]
-    struct Wrapper {
-        message: ChatMessage,
-    }
-    let parsed: Wrapper = res.json().await?;
-    Ok(sanitize_query(&parsed.message.content))
+    let raw = crate::llm::complete_chat(&state, model, &messages, false).await?;
+    Ok(sanitize_query(&raw))
 }
 
 /// Keep the first line, drop wrapping quotes and a "query:" prefix, cap

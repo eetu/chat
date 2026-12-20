@@ -20,13 +20,13 @@ fields:
 
 | Field | True when |
 |---|---|
-| `upstream` | Ollama answers |
-| `model_locked` | `OLLAMA_MODEL` is set |
+| `upstream` | LLM upstream answers `/v1/models` |
+| `model_locked` | `LLM_MODEL` (or `OLLAMA_MODEL`) is set |
 | `oidc_configured`, `oidc_ready` | OIDC is set up, and its provider has been reached |
 | `refiner_available` | `PROMPT_REFINER_MODEL` is set |
 | `img2img_available` | `COMFYUI_URL` is set. This covers all image generation. |
 | `voice_in_available`, `voice_out_available` | `WHISPER_URL` or `PIPER_URL` is set |
-| `rag_available` | Ollama has an embedding model |
+| `rag_available` | LLM upstream exposes an embedding model |
 | `web_search_available` | `WEB_SEARCH_ENABLED` is on |
 
 A last field, `auth`, is `dev`, `oidc` or `none`.
@@ -35,7 +35,7 @@ A last field, `auth`, is `dev`, `oidc` or `none`.
 
 | Route | Result |
 |---|---|
-| `GET /api/models` | Installed Ollama models that can chat |
+| `GET /api/models` | Installed chat-capable models from `/v1/models` |
 | `GET /api/models/caps?model=…` | `{ vision, tools, chat, capabilities, families }` |
 | `GET /api/embedding-models` | Installed models that can embed documents |
 | `GET /api/voices` | Piper's voices |

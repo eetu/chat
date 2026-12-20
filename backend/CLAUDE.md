@@ -11,7 +11,7 @@ Rust crate `chat-backend`. Single binary, self-contained — bundles SQLite via
 | `lib.rs` | App wiring: `AppState`, `create_app`, `run_server`, session middleware, route mounting, SPA fallback |
 | `settings.rs` | Env parsing — `Settings::from_env()` |
 | `storage.rs` | SQLite schema + per-user CRUD + TTL sweep loop |
-| `ollama.rs` | Upstream client — `list_models`, NDJSON `stream_chat`, SSE helpers |
+| `llm.rs` | OpenAI `/v1/*` upstream client — `list_models`, SSE `stream_chat`, embeddings, configurable eviction |
 | `handlers.rs` | HTTP handlers for `/api/*` |
 | `auth.rs` | `AuthUser` extractor, `/auth/login`, `/auth/callback`, `/auth/logout`, `/api/me` |
 | `oidc.rs` | `OidcContext` — provider discovery + authorize/exchange against any OIDC issuer (kanidm in production) |
@@ -148,15 +148,22 @@ Rust crate `chat-backend`. Single binary, self-contained — bundles SQLite via
   response into `{ vision, tools, capabilities, families }`, with a 5
   min in-memory cache (`CapsCache`).
 
-## Ollama upstream
+## LLM upstream
 
-- `POST /api/chat` with `stream: true` returns NDJSON. `ollama::stream_chat`
-  parses line-by-line and forwards content deltas via a callback. Final chunk
-  has `done: true`.
-- `GET /api/tags` lists installed models. Cached at the client level; no
-  caching layer in this app yet.
-- If `OLLAMA_MODEL` is set, all chats use that model; the client `model` field
-  is ignored (`ollama::resolve_model`).
+- Speaks standard OpenAI `/v1/*` endpoints (`GET /v1/models`, `POST /v1/chat/completions`,
+  `POST /v1/embeddings`), compatible with oMLX (+ Splash), Ollama (`/v1/*`), vLLM, etc.
+- `POST /v1/chat/completions` with `stream: true` and `stream_options.include_usage: true`
+  returns SSE (`data: {...}` terminated by `data: [DONE]`). `llm::stream_chat` parses
+  line-by-line and forwards content deltas via a callback.
+- Vision attachments are serialized as OpenAI `image_url` data URIs with magic-byte MIME
+  sniffing (`image_kind::detect`).
+- Model eviction (`llm::evict`) is controlled by `LLM_EVICT_MODE` (`auto` tries oMLX
+  `POST /admin/api/models/{id}/unload` then falls back to Ollama `keep_alive: 0`; `omlx`,
+  `ollama`, or `none`). Eviction fires both before ComfyUI image runs (`evict_before_comfy`)
+  and proactively when switching between different chat models (`evict_if_switched`, e.g.
+  Gemma 4 ↔ Qwen 4).
+- If `LLM_MODEL` (or legacy `OLLAMA_MODEL`) is set, all chats use that model; the client
+  `model` field is ignored (`llm::resolve_model`).
 
 ## OIDC (kanidm)
 
