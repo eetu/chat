@@ -1,4 +1,5 @@
 import { useTheme } from "@emotion/react";
+import { Lock } from "lucide-react";
 import { memo } from "react";
 import useSWR from "swr";
 
@@ -58,9 +59,7 @@ const ModelPicker = ({ value, onChange, disabled }: Props) => {
         }}
         title="model locked by server config (OLLAMA_MODEL)"
       >
-        <span className="material-symbols-outlined" css={{ fontSize: 14 }}>
-          lock
-        </span>
+        <Lock size={14} />
         {names[0] ?? "—"}
       </span>
     );

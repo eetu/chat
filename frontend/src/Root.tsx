@@ -1,7 +1,8 @@
 import { Global, ThemeProvider } from "@emotion/react";
 import { type ReactNode, useCallback, useState } from "react";
 import { useMediaQuery } from "usehooks-ts";
-
+import ConfirmHost from "./components/ConfirmHost";
+import MenuHost from "./components/MenuHost";
 import {
   readThemeOverride,
   type ThemeOverride,
@@ -30,6 +31,7 @@ const Root = ({ children }: { children: ReactNode }) => {
             html: {
               fontFamily: theme.fonts.body,
               height: "100%",
+              colorScheme: theme.mode,
             },
             body: {
               padding: 0,
@@ -40,7 +42,9 @@ const Root = ({ children }: { children: ReactNode }) => {
               WebkitFontSmoothing: "antialiased",
             },
             a: { color: "inherit", textDecoration: "none" },
-            "*": { boxSizing: "border-box" },
+            "*, *::before, *::after": { boxSizing: "border-box" },
+            // iOS double-tap zoom misfires on quick repeated taps; pinch and scroll stay.
+            'button, [role="button"], summary, label': { touchAction: "manipulation" },
             "#root": {
               height: "100%",
               display: "flex",
@@ -52,6 +56,8 @@ const Root = ({ children }: { children: ReactNode }) => {
           }}
         />
         {children}
+        <MenuHost />
+        <ConfirmHost />
       </ThemeProvider>
     </ThemeOverrideContext>
   );

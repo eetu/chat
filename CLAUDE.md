@@ -34,9 +34,11 @@ Per-area instructions live in `backend/CLAUDE.md` and `frontend/CLAUDE.md`.
   the raw text chunk: concatenate to render.
 - **Retrieval.** Two sources feed the model: RAG over the user's
   uploaded documents (always on when embeddings are configured) and web
-  search (opt-in per turn via the composer toggle). Both inject one
-  `system` message and report through one `context` SSE event, and both
-  persist their citations on `messages.sources`. Web search is
+  search (opt-in per turn via the composer toggle). Both add to the one
+  `system` message every text turn carries (it opens with
+  `rendering::HINTS`, what the client can draw), report through one
+  `context` SSE event, and persist their citations on `messages.sources`.
+  Web search is
   deterministic pre-retrieval — it does **not** use Ollama tool calling,
   which is still out of scope below.
 - **Web search has no upstream service.** It runs in-process via the
@@ -47,7 +49,11 @@ Per-area instructions live in `backend/CLAUDE.md` and `frontend/CLAUDE.md`.
   `backend/CLAUDE.md` before touching either.
 - **Design system.** Tokens are copied verbatim from halo's `themes.ts`. Don't
   fork them — when halo evolves, copy the file across so the two apps stay
-  visually aligned. The only intentional divergence is `Wordmark.tsx`.
+  visually aligned. Chat adds a content palette (`frontend/src/palette.ts`) for
+  what replies draw — charts, diagrams, code — and its own `Wordmark.tsx`; the
+  chrome stays halo. Behaviour follows halo-interaction (one Modal, one context
+  menu, no native `confirm`); `.claude/skills/chat-design` lists where chat
+  deviates and why.
 
 ## Working on this repo
 

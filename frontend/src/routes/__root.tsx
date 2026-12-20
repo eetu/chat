@@ -1,6 +1,7 @@
 import { useTheme } from "@emotion/react";
 import { createRootRoute, Outlet, useLocation } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { Menu } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useMediaQuery } from "usehooks-ts";
 
 import HealthBanner from "../components/HealthBanner";
@@ -8,12 +9,39 @@ import LoginGate from "../components/LoginGate";
 import SearchPalette from "../components/SearchPalette";
 import Sidebar from "../components/Sidebar";
 
+/** Whether the sidebar is folded on desktop: a global pref, so it survives
+ *  reloads. The mobile drawer always starts closed. */
+const SIDEBAR_KEY = "chat:sidebar";
+const readSidebarPref = () => {
+  try {
+    return window.localStorage.getItem(SIDEBAR_KEY) !== "hidden";
+  } catch {
+    return true;
+  }
+};
+const writeSidebarPref = (open: boolean) => {
+  try {
+    window.localStorage.setItem(SIDEBAR_KEY, open ? "shown" : "hidden");
+  } catch {
+    // private mode: the app forgets
+  }
+};
+
 const RootLayout = () => {
   const theme = useTheme();
   const isMobile = useMediaQuery("(max-width: 600px)");
 
-  // single visibility flag. desktop default = open inline; mobile default = closed.
-  const [open, setOpen] = useState(!isMobile);
+  // single visibility flag. desktop: the saved pref, open inline by default; mobile: closed.
+  const [open, setOpenState] = useState(() => !isMobile && readSidebarPref());
+  const setOpen = useCallback(
+    (next: boolean) => {
+      setOpenState(next);
+      if (!isMobile) writeSidebarPref(next);
+    },
+    [isMobile],
+  );
+  const openRef = useRef(open);
+  openRef.current = open;
   const [searchOpen, setSearchOpen] = useState(false);
   const location = useLocation();
   const [lastMobile, setLastMobile] = useState(isMobile);
@@ -28,10 +56,16 @@ const RootLayout = () => {
         e.preventDefault();
         setSearchOpen((v) => !v);
       }
+      // ⌘B / ctrl+B folds the sidebar, as in VS Code. Not behind a dialog.
+      if (e.key.toLowerCase() === "b" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
+        if (document.querySelector("[aria-modal='true']")) return;
+        e.preventDefault();
+        setOpen(!openRef.current);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [setOpen]);
 
   // crossing the breakpoint resets to layout default; route change closes
   // the drawer on mobile. Done during render so React can batch with the
@@ -39,10 +73,10 @@ const RootLayout = () => {
   if (lastMobile !== isMobile) {
     setLastMobile(isMobile);
     setLastPath(location.pathname);
-    setOpen(!isMobile);
+    setOpenState(!isMobile && readSidebarPref());
   } else if (lastPath !== location.pathname) {
     setLastPath(location.pathname);
-    if (isMobile) setOpen(false);
+    if (isMobile) setOpenState(false);
   }
 
   return (
@@ -100,6 +134,7 @@ const RootLayout = () => {
             <button
               type="button"
               aria-label="open menu"
+              title="show sidebar · ⌘B"
               onClick={() => setOpen(true)}
               css={{
                 position: "absolute",
@@ -122,9 +157,7 @@ const RootLayout = () => {
                 },
               }}
             >
-              <span className="material-symbols-outlined" css={{ fontSize: 20 }}>
-                menu
-              </span>
+              <Menu size={20} />
             </button>
           )}
           <HealthBanner />

@@ -1,5 +1,27 @@
 import { type Theme, useTheme } from "@emotion/react";
 import {
+  ArrowUp,
+  AudioLines,
+  Ban,
+  Brush,
+  Eye,
+  Globe,
+  ImageIcon,
+  ImagePlus,
+  type LucideIcon,
+  MessageCircle,
+  Mic,
+  Pencil,
+  Plus,
+  Puzzle,
+  Sparkles,
+  Square,
+  ToggleLeft,
+  ToggleRight,
+  WandSparkles,
+  X,
+} from "lucide-react";
+import {
   type KeyboardEvent,
   type Ref,
   useEffect,
@@ -799,23 +821,23 @@ const Composer = ({
   // edit (Kontext) / inpaint (Flux Fill) — each segment gated on the
   // capability that backs it. One control, context-dependent segments,
   // replacing the old separate mode toggle + attachment-mode pill.
-  type ModeSegment = { value: string; icon: string; label: string };
+  type ModeSegment = { value: string; icon: LucideIcon; label: string };
   let modeSegments: ModeSegment[];
   let modeValue: string;
   let onModeSegment: (v: string) => void;
   if (hasAttachment) {
     const segs: ModeSegment[] = [];
     if (vision) {
-      segs.push({ value: "off", icon: "visibility", label: "look only" });
+      segs.push({ value: "off", icon: Eye, label: "look only" });
     }
     if (imageGenAvailable) {
       segs.push({
         value: "edit",
-        icon: "auto_awesome",
+        icon: Sparkles,
         label: "edit (img2img)",
       });
       if (attached.length === 1) {
-        segs.push({ value: "inpaint", icon: "brush", label: "inpaint mask" });
+        segs.push({ value: "inpaint", icon: Brush, label: "inpaint mask" });
       }
     }
     modeSegments = segs;
@@ -823,8 +845,8 @@ const Composer = ({
     onModeSegment = (v) => setAttachmentMode(v as AttachmentMode);
   } else {
     modeSegments = [
-      { value: "chat", icon: "chat_bubble_outline", label: "chat" },
-      { value: "image", icon: "image", label: "image" },
+      { value: "chat", icon: MessageCircle, label: "chat" },
+      { value: "image", icon: ImageIcon, label: "image" },
     ];
     modeValue = mode;
     onModeSegment = (v) => setMode(v as Mode);
@@ -1043,16 +1065,13 @@ const Composer = ({
               fontWeight: 500,
             }}
           >
-            <span
-              className="material-symbols-outlined"
+            <ImagePlus
+              size={18}
               css={{
-                fontSize: 18,
                 marginRight: 6,
                 color: theme.colors.activity.on,
               }}
-            >
-              add_photo_alternate
-            </span>
+            />
             drop image to attach
           </div>
         )}
@@ -1072,15 +1091,11 @@ const Composer = ({
               ...theme.typography.caption,
             }}
           >
-            <span
-              className="material-symbols-outlined"
-              css={{
-                fontSize: 14,
-                color: theme.colors.activity.on,
-              }}
-            >
-              {attachmentMode === "inpaint" ? "brush" : "auto_awesome"}
-            </span>
+            {attachmentMode === "inpaint" ? (
+              <Brush size={14} css={{ color: theme.colors.activity.on }} />
+            ) : (
+              <Sparkles size={14} css={{ color: theme.colors.activity.on }} />
+            )}
             {attachmentMode === "inpaint"
               ? mask
                 ? "inpaint · flux fill · mask ready"
@@ -1143,9 +1158,7 @@ const Composer = ({
                       padding: 0,
                     }}
                   >
-                    <span className="material-symbols-outlined" css={{ fontSize: 12 }}>
-                      close
-                    </span>
+                    <X size={12} />
                   </button>
                 </div>
               );
@@ -1259,9 +1272,7 @@ const Composer = ({
                   onClick={() => fileInputRef.current?.click()}
                   css={composerSubButtonCss(theme)}
                 >
-                  <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-                    add
-                  </span>
+                  <Plus size={22} />
                 </button>
               </>
             )}
@@ -1301,13 +1312,13 @@ const Composer = ({
                       : {}),
                   }}
                 >
-                  <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-                    {voiceState === "idle"
-                      ? "mic"
-                      : voiceState === "stopping"
-                        ? "graphic_eq"
-                        : "stop"}
-                  </span>
+                  {voiceState === "idle" ? (
+                    <Mic size={22} />
+                  ) : voiceState === "stopping" ? (
+                    <AudioLines size={22} />
+                  ) : (
+                    <Square size={16} fill="currentColor" />
+                  )}
                 </button>
                 {voiceState !== "idle" && (
                   <span
@@ -1361,9 +1372,7 @@ const Composer = ({
                   color: mask ? theme.colors.activity.on : theme.colors.text.muted,
                 }}
               >
-                <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-                  {mask ? "brush" : "edit"}
-                </span>
+                {mask ? <Brush size={22} /> : <Pencil size={22} />}
               </button>
             )}
             {showWebSearchToggle && (
@@ -1382,9 +1391,7 @@ const Composer = ({
                   color: webSearch ? theme.colors.activity.on : theme.colors.text.muted,
                 }}
               >
-                <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-                  travel_explore
-                </span>
+                <Globe size={22} />
               </button>
             )}
             {showMcpToggle && (
@@ -1411,9 +1418,7 @@ const Composer = ({
                     negative.trim().length > 0 ? theme.colors.activity.on : theme.colors.text.muted,
                 }}
               >
-                <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-                  block
-                </span>
+                <Ban size={22} />
               </button>
             )}
             {showRefineToggle && (
@@ -1447,11 +1452,9 @@ const Composer = ({
                 type="button"
                 onClick={onStop}
                 aria-label="stop generating"
-                css={iconButtonCss(theme.colors.text.main, "#fff")}
+                css={iconButtonCss(theme.colors.text.main, theme.colors.background.main)}
               >
-                <span className="material-symbols-outlined" css={{ fontSize: 20 }}>
-                  stop
-                </span>
+                <Square size={14} fill="currentColor" />
               </button>
             ) : (
               <button
@@ -1460,16 +1463,14 @@ const Composer = ({
                 disabled={!canSend}
                 aria-label="send"
                 css={{
-                  ...iconButtonCss(theme.colors.activity.on, "#fff"),
+                  ...iconButtonCss(theme.colors.activity.on, theme.colors.onAccent),
                   "&:disabled": {
                     opacity: 0.35,
                     cursor: "not-allowed",
                   },
                 }}
               >
-                <span className="material-symbols-outlined" css={{ fontSize: 20 }}>
-                  arrow_upward
-                </span>
+                <ArrowUp size={20} />
               </button>
             )}
           </div>
@@ -1496,7 +1497,7 @@ const SegmentedToggle = ({
   ariaLabel,
   theme,
 }: {
-  segments: { value: string; icon: string; label: string }[];
+  segments: { value: string; icon: LucideIcon; label: string }[];
   value: string;
   onChange: (next: string) => void;
   ariaLabel: string;
@@ -1543,9 +1544,7 @@ const SegmentedToggle = ({
               cursor: "pointer",
             }}
           >
-            <span className="material-symbols-outlined" css={{ fontSize: 18 }}>
-              {c.icon}
-            </span>
+            <c.icon size={18} />
           </button>
         );
       })}
@@ -1648,9 +1647,7 @@ const RefineControl = ({
           onClick={() => setOpen((v) => !v)}
           css={{ ...composerSubButtonCss(theme), color: accent }}
         >
-          <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-            auto_fix_high
-          </span>
+          <WandSparkles size={22} />
         </button>
         {open && (
           <div
@@ -1732,9 +1729,11 @@ const RefineControl = ({
                     : "your prompt is sent to the image model as-is"}
                 </span>
               </div>
-              <span className="material-symbols-outlined" css={{ fontSize: 28, color: accent }}>
-                {refine ? "toggle_on" : "toggle_off"}
-              </span>
+              {refine ? (
+                <ToggleRight size={28} css={{ color: accent }} />
+              ) : (
+                <ToggleLeft size={28} css={{ color: accent }} />
+              )}
             </button>
             {hasPersonas && (
               <>
@@ -1870,9 +1869,7 @@ const McpControl = ({
         onClick={() => setOpen((v) => !v)}
         css={{ ...composerSubButtonCss(theme), color: accent, position: "relative" }}
       >
-        <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-          extension
-        </span>
+        <Puzzle size={22} />
         {activeCount > 0 && (
           <span
             css={{
@@ -1883,7 +1880,7 @@ const McpControl = ({
               height: 14,
               borderRadius: 999,
               background: theme.colors.activity.on,
-              color: "#fff",
+              color: theme.colors.onAccent,
               fontSize: 9,
               fontWeight: 700,
               display: "flex",
@@ -1963,15 +1960,11 @@ const McpControl = ({
                     <span css={{ ...theme.typography.body2, fontWeight: enabled ? 600 : 400 }}>
                       {s.name}
                     </span>
-                    <span
-                      className="material-symbols-outlined"
-                      css={{
-                        fontSize: 26,
-                        color: enabled ? theme.colors.activity.on : theme.colors.text.muted,
-                      }}
-                    >
-                      {enabled ? "toggle_on" : "toggle_off"}
-                    </span>
+                    {enabled ? (
+                      <ToggleRight size={26} css={{ color: theme.colors.activity.on }} />
+                    ) : (
+                      <ToggleLeft size={26} css={{ color: theme.colors.text.muted }} />
+                    )}
                   </button>
                 ) : (
                   <>

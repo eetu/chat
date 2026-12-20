@@ -7,6 +7,7 @@ import {
   memo,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -16,6 +17,12 @@ import rehypeKatex from "rehype-katex";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+
+import { figureFrame } from "../figure";
+import { haloMermaid } from "../mermaid-halo";
+import { type ContentPalette, usePalette } from "../palette";
+import Chart from "./Chart";
+import SourceFallback from "./Figure";
 
 const isExternal = (href: string | undefined) => !!href && /^https?:\/\//i.test(href);
 
@@ -69,25 +76,28 @@ const extractText = (children: ReactNode): string => {
 /// source as a plain code block so a malformed / mid-stream diagram
 /// still shows something readable.
 let mermaidPromise: Promise<typeof import("mermaid")["default"]> | null = null;
-let mermaidLastTheme: "default" | "dark" | null = null;
-const loadMermaid = async (themeMode: "default" | "dark") => {
+let mermaidLastDark: boolean | null = null;
+const loadMermaid = async (dark: boolean) => {
   if (!mermaidPromise) {
     mermaidPromise = import("mermaid").then((m) => m.default);
   }
   const mermaid = await mermaidPromise;
-  if (mermaidLastTheme !== themeMode) {
+  if (mermaidLastDark !== dark) {
     mermaid.initialize({
       startOnLoad: false,
-      theme: themeMode,
+      theme: "base",
+      themeVariables: haloMermaid(dark),
       securityLevel: "strict",
     });
-    mermaidLastTheme = themeMode;
+    mermaidLastDark = dark;
   }
   return mermaid;
 };
 
 const MermaidDiagram = ({ source, dark }: { source: string; dark: boolean }) => {
   const theme = useTheme();
+  const palette = usePalette();
+  const frameRef = useRef<HTMLDivElement>(null);
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Lazy state init — Math.random must not run during render.
@@ -104,7 +114,7 @@ const MermaidDiagram = ({ source, dark }: { source: string; dark: boolean }) => 
     }
     (async () => {
       try {
-        const mermaid = await loadMermaid(dark ? "dark" : "default");
+        const mermaid = await loadMermaid(dark);
         const { svg: rendered } = await mermaid.render(diagramId, source);
         if (cancelled) return;
         setSvg(rendered);
@@ -120,15 +130,26 @@ const MermaidDiagram = ({ source, dark }: { source: string; dark: boolean }) => 
     };
   }, [source, dark, diagramId]);
 
+  // Mermaid draws every pie label in one colour; each slice's label takes the
+  // ink that reads on that slice. Paths and labels come from one list, in order.
+  useLayoutEffect(() => {
+    const root = frameRef.current;
+    if (!svg || !root) return;
+    const fills = [...root.querySelectorAll("path.pieCircle")].map(
+      (p) => p.getAttribute("fill")?.toLowerCase() ?? "",
+    );
+    root.querySelectorAll<SVGTextElement>("text.slice").forEach((label, i) => {
+      const slot = palette.series.indexOf(fills[i]);
+      if (slot >= 0) label.style.fill = palette.seriesInk[slot];
+    });
+  }, [svg, palette]);
+
   if (svg) {
     return (
       <div
+        ref={frameRef}
         css={{
-          margin: "0.5em 0",
-          padding: "10px 12px",
-          background: theme.colors.background.light,
-          border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.border.radius,
+          ...figureFrame(theme),
           overflowX: "auto",
           "& svg": { maxWidth: "100%", height: "auto" },
         }}
@@ -137,40 +158,7 @@ const MermaidDiagram = ({ source, dark }: { source: string; dark: boolean }) => 
       />
     );
   }
-  return (
-    <div css={{ position: "relative" }}>
-      <pre
-        css={{
-          background: theme.colors.background.light,
-          border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.border.radius,
-          padding: "10px 12px",
-          overflowX: "auto",
-          fontSize: "0.88em",
-          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
-        }}
-      >
-        {source}
-      </pre>
-      <span
-        aria-hidden
-        css={{
-          position: "absolute",
-          top: 6,
-          left: 10,
-          padding: "1px 6px",
-          fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
-          fontSize: 10,
-          color: error ? theme.colors.error : theme.colors.text.muted,
-          background: theme.colors.background.main,
-          border: `1px solid ${error ? theme.colors.error : theme.colors.border}`,
-          borderRadius: 4,
-        }}
-      >
-        {error ? "mermaid error" : "mermaid"}
-      </span>
-    </div>
-  );
+  return <SourceFallback source={source} label="mermaid" error={error} />;
 };
 
 const CodeBlock = ({ children, ...rest }: ComponentProps<"pre">) => {
@@ -181,6 +169,9 @@ const CodeBlock = ({ children, ...rest }: ComponentProps<"pre">) => {
 
   if (language === "mermaid") {
     return <MermaidDiagram source={extractText(children)} dark={theme.mode === "dark"} />;
+  }
+  if (language === "chart") {
+    return <Chart source={extractText(children)} />;
   }
 
   const handleCopy = async () => {
@@ -294,20 +285,20 @@ const components: ComponentProps<typeof ReactMarkdown>["components"] = {
  * Render assistant content as markdown. Streaming-safe: re-parses on every
  * delta but content is small enough that this is cheap.
  *
- * Code highlighting via rehype-highlight (highlight.js). The two highlight
- * themes are loaded once globally and toggled by `prefers-color-scheme`.
+ * Code highlighting via rehype-highlight (highlight.js), coloured from the
+ * content palette. ```mermaid and ```chart fences render as figures.
  *
  * SECURITY: rehype-raw is intentionally NOT used. Raw HTML in the model's
  * output is escaped, not rendered.
  */
 const Markdown = ({ children }: { children: string }) => {
   const theme = useTheme();
-  const codeBg = theme.mode === "dark" ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)";
-  const fenceBg = theme.mode === "dark" ? "#1a1a1a" : "#f6f7f9";
+  const palette = usePalette();
+  const codeBg = theme.mode === "dark" ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)";
 
   return (
     <>
-      <Global styles={theme.mode === "dark" ? darkHighlight : lightHighlight} />
+      <Global styles={highlightCss(theme.colors.text.main, palette)} />
       <div
         css={{
           ...theme.typography.body1,
@@ -319,8 +310,9 @@ const Markdown = ({ children }: { children: string }) => {
           "ul, ol": { paddingLeft: "1.4em" },
           "li + li": { marginTop: 4 },
           a: {
-            color: theme.colors.activity.on,
+            color: theme.colors.text.main,
             textDecoration: "underline",
+            textDecorationColor: theme.colors.activity.on,
             textUnderlineOffset: 2,
           },
           "h1, h2, h3, h4": {
@@ -341,10 +333,11 @@ const Markdown = ({ children }: { children: string }) => {
             fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
           },
           pre: {
-            background: fenceBg,
+            background: theme.colors.background.light,
             border: `1px solid ${theme.colors.border}`,
             borderRadius: theme.border.radius,
-            padding: "10px 12px",
+            // The top band holds the language badge and the copy button.
+            padding: "32px 12px 10px",
             overflowX: "auto",
             fontSize: "0.88em",
             lineHeight: 1.5,
@@ -406,44 +399,24 @@ const Markdown = ({ children }: { children: string }) => {
 };
 
 /**
- * highlight.js github / github-dark, scoped to .hljs. Split into two
- * blocks driven by `theme.mode` so the user's settings override beats
- * the system prefers-color-scheme query.
+ * highlight.js scopes mapped onto the content palette's syntax inks. Emitted
+ * per `theme.mode` so the in-app theme setting beats prefers-color-scheme.
  */
-const lightHighlight = `
-.hljs { color: #24292f; background: transparent; }
-.hljs-doctag,.hljs-keyword,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_ { color: #cf222e; }
-.hljs-title,.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-title.function_ { color: #8250df; }
-.hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-variable { color: #0550ae; }
-.hljs-meta .hljs-string,.hljs-regexp,.hljs-string { color: #0a3069; }
-.hljs-built_in,.hljs-symbol { color: #e36209; }
-.hljs-code,.hljs-comment,.hljs-formula { color: #6e7781; font-style: italic; }
-.hljs-name,.hljs-quote,.hljs-selector-pseudo,.hljs-selector-tag { color: #116329; }
-.hljs-subst { color: #24292f; }
-.hljs-section { color: #0550ae; font-weight: 600; }
-.hljs-bullet { color: #735c0f; }
+const highlightCss = (text: string, { syntax: s }: ContentPalette) => `
+.hljs { color: ${text}; background: transparent; }
+.hljs-keyword,.hljs-doctag,.hljs-meta,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-variable.language_ { color: ${s.keyword}; }
+.hljs-title,.hljs-title.function_,.hljs-section,.hljs-link { color: ${s.title}; }
+.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-type,.hljs-built_in { color: ${s.type}; }
+.hljs-string,.hljs-regexp,.hljs-meta .hljs-string,.hljs-char.escape_ { color: ${s.string}; }
+.hljs-number,.hljs-literal,.hljs-symbol,.hljs-bullet { color: ${s.number}; }
+.hljs-attr,.hljs-attribute,.hljs-property,.hljs-variable,.hljs-template-variable,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-selector-pseudo { color: ${s.attr}; }
+.hljs-name,.hljs-tag,.hljs-selector-tag,.hljs-quote { color: ${s.tag}; }
+.hljs-comment,.hljs-code,.hljs-formula { color: ${s.comment}; font-style: italic; }
+.hljs-section,.hljs-strong { font-weight: 600; }
 .hljs-emphasis { font-style: italic; }
-.hljs-strong { font-weight: 600; }
-.hljs-addition { color: #116329; background: #dafbe1; }
-.hljs-deletion { color: #82071e; background: #ffebe9; }
-`;
-
-const darkHighlight = `
-.hljs { color: #c9d1d9; background: transparent; }
-.hljs-doctag,.hljs-keyword,.hljs-meta .hljs-keyword,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_ { color: #ff7b72; }
-.hljs-title,.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-title.function_ { color: #d2a8ff; }
-.hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-variable { color: #79c0ff; }
-.hljs-meta .hljs-string,.hljs-regexp,.hljs-string { color: #a5d6ff; }
-.hljs-built_in,.hljs-symbol { color: #ffa657; }
-.hljs-code,.hljs-comment,.hljs-formula { color: #8b949e; font-style: italic; }
-.hljs-name,.hljs-quote,.hljs-selector-pseudo,.hljs-selector-tag { color: #7ee787; }
-.hljs-subst { color: #c9d1d9; }
-.hljs-section { color: #1f6feb; font-weight: 600; }
-.hljs-bullet { color: #f2cc60; }
-.hljs-emphasis { font-style: italic; }
-.hljs-strong { font-weight: 600; }
-.hljs-addition { color: #aff5b4; background: #033a16; }
-.hljs-deletion { color: #ffdcd7; background: #67060c; }
+.hljs-link { text-decoration: underline; }
+.hljs-addition { color: ${s.string}; background: ${s.additionBg}; }
+.hljs-deletion { color: ${s.tag}; background: ${s.deletionBg}; }
 `;
 
 export default memo(Markdown);

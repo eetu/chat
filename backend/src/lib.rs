@@ -11,6 +11,7 @@ pub mod oidc;
 pub mod personas;
 pub mod rag;
 pub mod ratelimit;
+pub mod rendering;
 pub mod safefetch;
 pub mod settings;
 pub mod storage;
@@ -27,15 +28,15 @@ use actix_web::{cookie::Key, middleware::DefaultHeaders, web, App, HttpServer};
 use tracing_actix_web::TracingLogger;
 
 /// Content-Security-Policy applied to every response. `style-src` allows
-/// inline because Emotion injects styles at runtime; the google fonts +
-/// material icons origins are the only third parties the SPA reaches.
-/// `connect-src 'self'` keeps fetch/SSE same-origin; the vite dev server
-/// proxies upstream targets so no wildcard is needed for development.
+/// inline because Emotion injects styles at runtime. Fonts and icons are
+/// bundled, so the SPA reaches no third party. `connect-src 'self'` keeps
+/// fetch/SSE same-origin; the vite dev server proxies upstream targets so
+/// no wildcard is needed for development.
 const CSP: &str = concat!(
     "default-src 'self'; ",
     "script-src 'self'; ",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; ",
-    "font-src 'self' data: https://fonts.gstatic.com; ",
+    "style-src 'self' 'unsafe-inline'; ",
+    "font-src 'self' data:; ",
     "img-src 'self' data: blob:; ",
     "connect-src 'self'; ",
     "frame-ancestors 'none'; ",

@@ -1,5 +1,6 @@
 import { useTheme } from "@emotion/react";
 import { useNavigate } from "@tanstack/react-router";
+import { Search } from "lucide-react";
 import { Fragment, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -141,13 +142,7 @@ const SearchPalette = ({ onClose }: Props) => {
             borderBottom: `1px solid ${theme.colors.border}`,
           }}
         >
-          <span
-            className="material-symbols-outlined"
-            aria-hidden
-            css={{ fontSize: 20, color: theme.colors.text.muted }}
-          >
-            search
-          </span>
+          <Search size={20} aria-hidden css={{ color: theme.colors.text.muted }} />
           <input
             ref={inputRef}
             value={query}

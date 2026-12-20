@@ -12,6 +12,7 @@ use crate::comfyui;
 use crate::llm::{self, ChatMessage};
 use crate::mcp_client;
 use crate::personas;
+use crate::rendering;
 use crate::storage::StorageError;
 use crate::websearch;
 use crate::AppState;
@@ -1392,7 +1393,13 @@ pub async fn chat(
     // returned above). A client flag against a deploy with no provider
     // configured is ignored rather than failing the turn.
     let web_search_enabled = body.web_search.unwrap_or(false) && websearch::is_configured(&state);
-    let web_query_model = state.settings.web_search_query_model.clone();
+    // The turn's own model is already resident; a second one may not fit
+    // beside it (oMLX answers 507), so it rewrites unless one is named.
+    let web_query_model = state
+        .settings
+        .web_search_query_model
+        .clone()
+        .unwrap_or_else(|| model.clone());
     let web_max_results = state.settings.web_search_max_results;
     let web_fetch_count = state.settings.web_search_fetch_count;
     let requested_mcp_ids: Vec<String> = body.mcp_servers.clone().unwrap_or_default();
@@ -1405,7 +1412,7 @@ pub async fn chat(
         // Failures at any step stay non-fatal: the assistant just sees
         // the prompt without retrieved context.
         let mut messages = messages;
-        let mut context_blocks: Vec<String> = Vec::new();
+        let mut context_blocks: Vec<String> = vec![rendering::HINTS.to_string()];
         let mut sources: Vec<serde_json::Value> = Vec::new();
 
         // RAG: embed the new user turn with each distinct embedding
@@ -1494,26 +1501,24 @@ pub async fn chat(
                     // Resolve references against the conversation so a
                     // follow-up ("what about the second one?") isn't
                     // searched verbatim. Falls back to the raw turn
-                    // when no rewrite model is set or it returns junk.
-                    let query = match &web_query_model {
-                        Some(m) => {
-                            match websearch::refine_query(
-                                state_clone.clone(),
-                                m,
-                                &messages,
-                                &rag_user_text,
-                            )
-                            .await
-                            {
-                                Ok(q) if !q.is_empty() => q,
-                                Ok(_) => rag_user_text.clone(),
-                                Err(e) => {
-                                    tracing::warn!("web search: query rewrite failed: {e}");
-                                    rag_user_text.clone()
-                                }
-                            }
+                    // when the rewrite fails or returns junk.
+                    let query = match websearch::refine_query(
+                        state_clone.clone(),
+                        &web_query_model,
+                        &messages,
+                        &rag_user_text,
+                    )
+                    .await
+                    {
+                        Ok(q) if !q.is_empty() => q,
+                        Ok(_) => rag_user_text.clone(),
+                        Err(e) => {
+                            tracing::warn!(
+                                model = %web_query_model,
+                                "web search: query rewrite failed: {e}"
+                            );
+                            rag_user_text.clone()
                         }
-                        None => rag_user_text.clone(),
                     };
                     websearch::search(&state_clone, &query, web_max_results).await
                 }
@@ -1605,9 +1610,7 @@ pub async fn chat(
                 )))
                 .await;
         }
-        if !context_blocks.is_empty() {
-            messages.insert(0, ChatMessage::text("system", context_blocks.join("\n\n")));
-        }
+        messages.insert(0, ChatMessage::text("system", context_blocks.join("\n\n")));
         // If the user switched chat models (e.g. Gemma 4 → Qwen 4), proactively
         // evict the previous model so 24 GB unified-memory hosts don't spike
         // while loading the new one. Consecutive turns on the same model are
