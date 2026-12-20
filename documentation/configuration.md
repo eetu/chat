@@ -41,15 +41,21 @@ become someone else, which helps when you test with several users.
 
 ## Models
 
-chat talks to any OpenAI-compatible (`/v1/*`) LLM server (oMLX, Ollama, vLLM, etc.).
-`OLLAMA_URL` and `OLLAMA_MODEL` remain supported as aliases for `LLM_URL` and `LLM_MODEL`.
+chat talks to any OpenAI-compatible (`/v1/*`) LLM server (oMLX, Ollama, vLLM, etc.),
+to Anthropic's Messages API (`/v1/messages`), or to both side-by-side in the same
+model picker. `OLLAMA_URL` and `OLLAMA_MODEL` remain supported as aliases for `LLM_URL`
+and `LLM_MODEL`.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_URL` | `http://localhost:11434` | Upstream base URL (with or without `/v1`). Falls back to `OLLAMA_URL`. |
-| `LLM_API_KEY` | unset | Optional Bearer token sent to the LLM upstream |
+| `LLM_URL` | `http://localhost:11434` (unset if only `ANTHROPIC_API_KEY` is set) | OpenAI-compatible upstream base URL (with or without `/v1`). Falls back to `OLLAMA_URL`. |
+| `LLM_API_KEY` | unset | Optional Bearer token sent to the OpenAI-compatible upstream |
+| `ANTHROPIC_API_KEY` | unset | Anthropic API key. Enables Claude models via `/v1/messages`, standalone or alongside `LLM_URL`. |
+| `ANTHROPIC_URL` | `https://api.anthropic.com` | Anthropic API base URL (override for proxies or compatible gateways) |
+| `ANTHROPIC_MODELS` | unset | Optional comma-separated Claude model IDs. When unset, discovered via `GET /v1/models`. |
+| `ANTHROPIC_MAX_TOKENS` | `8192` | `max_tokens` passed to Anthropic `/v1/messages` |
 | `LLM_MODEL` | unset | Use this model for every chat, whatever the user picks. Falls back to `OLLAMA_MODEL`. |
-| `LLM_EVICT_MODE` | `auto` | How to unload models before ComfyUI runs: `auto` (oMLX then Ollama), `omlx`, `ollama`, or `none` |
+| `LLM_EVICT_MODE` | `auto` | How to unload local models before ComfyUI runs or on model switch: `auto` (oMLX then Ollama), `omlx`, `ollama`, or `none` |
 | `LLM_VISION_MODELS` | unset | Comma-separated substrings (or `*`) marking vision-capable models when `/v1/models` does not report capabilities |
 
 ## Companion services

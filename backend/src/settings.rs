@@ -35,10 +35,22 @@ pub struct Settings {
     /// Base URL for the OpenAI-compatible LLM upstream (oMLX, Ollama,
     /// vLLM, etc.). Trailing `/` and `/v1` are normalised away by
     /// [`Settings::llm_base_url`]. Read from `LLM_URL`, falling back to
-    /// `OLLAMA_URL`.
-    pub llm_url: String,
-    /// Optional Bearer token sent to the LLM upstream (`LLM_API_KEY`).
+    /// `OLLAMA_URL`. May be `None` when `ANTHROPIC_API_KEY` is configured
+    /// for a Claude-only deployment.
+    pub llm_url: Option<String>,
+    /// Optional Bearer token sent to the OpenAI-compatible LLM upstream (`LLM_API_KEY`).
     pub llm_api_key: Option<String>,
+    /// Optional Anthropic API key (`ANTHROPIC_API_KEY`). Enables Claude models
+    /// via `POST /v1/messages`, either standalone (when `LLM_URL` is unset) or
+    /// side-by-side with an OpenAI-compatible upstream.
+    pub anthropic_api_key: Option<String>,
+    /// Anthropic API base URL (`ANTHROPIC_URL`, default `https://api.anthropic.com`).
+    pub anthropic_url: String,
+    /// Optional explicit list of Anthropic model IDs (`ANTHROPIC_MODELS`,
+    /// comma-separated). When empty, models are discovered via `GET /v1/models`.
+    pub anthropic_models: Vec<String>,
+    /// `max_tokens` sent to Anthropic `/v1/messages` (`ANTHROPIC_MAX_TOKENS`, default 8192).
+    pub anthropic_max_tokens: u32,
     /// Lock every chat turn to a single model (`LLM_MODEL`, falling back
     /// to `OLLAMA_MODEL`).
     pub llm_model_lock: Option<String>,
@@ -145,12 +157,28 @@ pub struct OidcSettings {
 }
 
 impl Settings {
-    /// Normalised upstream base URL with any trailing `/` and `/v1`
-    /// removed so callers can append `/v1/chat/completions`, `/v1/models`,
-    /// `/v1/embeddings`, or server-specific eviction routes cleanly.
-    pub fn llm_base_url(&self) -> &str {
-        let trimmed = self.llm_url.trim_end_matches('/');
+    /// Normalised OpenAI-compatible upstream base URL with any trailing `/`
+    /// and `/v1` removed so callers can append `/v1/chat/completions`,
+    /// `/v1/models`, `/v1/embeddings`, or server-specific eviction routes cleanly.
+    pub fn llm_base_url(&self) -> Option<&str> {
+        self.llm_url.as_deref().map(|raw| {
+            let trimmed = raw.trim_end_matches('/');
+            trimmed.strip_suffix("/v1").unwrap_or(trimmed)
+        })
+    }
+
+    /// Normalised Anthropic base URL with any trailing `/` and `/v1` removed.
+    pub fn anthropic_base_url(&self) -> &str {
+        let trimmed = self.anthropic_url.trim_end_matches('/');
         trimmed.strip_suffix("/v1").unwrap_or(trimmed)
+    }
+
+    pub fn has_openai(&self) -> bool {
+        self.llm_url.is_some()
+    }
+
+    pub fn has_anthropic(&self) -> bool {
+        self.anthropic_api_key.is_some()
     }
 
     pub fn from_env() -> Self {
@@ -160,11 +188,33 @@ impl Settings {
             .unwrap_or(8080);
         let static_dir = env::var("STATIC_DIR").unwrap_or_else(|_| "../frontend/dist".into());
         let db_path = env::var("CHAT_DB_PATH").unwrap_or_else(|_| "chat.db".into());
-        let llm_url = env::var("LLM_URL")
+        let anthropic_api_key = env::var("ANTHROPIC_API_KEY").ok().filter(|s| !s.is_empty());
+        let anthropic_url = env::var("ANTHROPIC_URL")
             .ok()
             .filter(|s| !s.is_empty())
-            .or_else(|| env::var("OLLAMA_URL").ok().filter(|s| !s.is_empty()))
-            .unwrap_or_else(|| "http://localhost:11434".into());
+            .unwrap_or_else(|| "https://api.anthropic.com".into());
+        let anthropic_models = env::var("ANTHROPIC_MODELS")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let anthropic_max_tokens = env::var("ANTHROPIC_MAX_TOKENS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|n: &u32| *n > 0)
+            .unwrap_or(8192);
+        let explicit_llm_url = env::var("LLM_URL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| env::var("OLLAMA_URL").ok().filter(|s| !s.is_empty()));
+        let llm_url = match (explicit_llm_url, &anthropic_api_key) {
+            (Some(url), _) => Some(url),
+            (None, Some(_)) => None,
+            (None, None) => Some("http://localhost:11434".into()),
+        };
         let llm_api_key = env::var("LLM_API_KEY").ok().filter(|s| !s.is_empty());
         let llm_model_lock = env::var("LLM_MODEL")
             .ok()
@@ -303,6 +353,10 @@ impl Settings {
             db_path,
             llm_url,
             llm_api_key,
+            anthropic_api_key,
+            anthropic_url,
+            anthropic_models,
+            anthropic_max_tokens,
             llm_model_lock,
             llm_evict_mode,
             llm_vision_models,
@@ -338,8 +392,12 @@ impl Settings {
             port: 0,
             static_dir: ".".into(),
             db_path: ":memory:".into(),
-            llm_url: "http://localhost:11434".into(),
+            llm_url: Some("http://localhost:11434".into()),
             llm_api_key: None,
+            anthropic_api_key: None,
+            anthropic_url: "https://api.anthropic.com".into(),
+            anthropic_models: Vec::new(),
+            anthropic_max_tokens: 8192,
             llm_model_lock: None,
             llm_evict_mode: EvictMode::Auto,
             llm_vision_models: Vec::new(),

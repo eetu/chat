@@ -370,6 +370,8 @@ async fn finish(
                 ChatStreamError::ComfyTimeout => "comfyui timed out".to_string(),
                 ChatStreamError::EmptyImage => "no image produced".to_string(),
                 ChatStreamError::Http(err) => format!("upstream error: {err}"),
+                ChatStreamError::Upstream(err) => format!("upstream error: {err}"),
+                ChatStreamError::NotConfigured(what) => format!("not configured: {what}"),
             };
             tracing::warn!("api/v1 image job failed: {e}");
             let _ = tx

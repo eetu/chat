@@ -118,11 +118,14 @@ pub struct AppState {
     /// only ever touch a job we own. `std::sync::Mutex` — locked only for
     /// quick insert/remove/snapshot, never held across `.await`.
     pub active_prompts: std::sync::Mutex<HashSet<String>>,
-    /// Most recent chat model sent to the LLM upstream. When a subsequent
+    /// Most recent chat model sent to the local LLM upstream. When a subsequent
     /// chat turn switches to a different model (e.g. Gemma 4 → Qwen 4),
     /// `llm::evict_if_switched` proactively unloads the previous model so
     /// 24 GB unified-memory hosts don't spike or swap before LRU kicks in.
     pub last_chat_model: Mutex<Option<String>>,
+    /// Model IDs known to belong to the configured Anthropic provider
+    /// (seeded from `ANTHROPIC_MODELS` and refreshed on `list_models`).
+    pub anthropic_models: std::sync::Mutex<HashSet<String>>,
 }
 
 pub fn create_app(
@@ -324,6 +327,7 @@ pub async fn run_server() -> std::io::Result<()> {
             "CHAT_MCP_API_KEY is unset — /api/v1/* endpoints will accept unauthenticated requests"
         );
     }
+    let initial_anthropic: HashSet<String> = settings.anthropic_models.iter().cloned().collect();
     let state = Arc::new(AppState {
         settings,
         http_client: reqwest::Client::new(),
@@ -337,6 +341,7 @@ pub async fn run_server() -> std::io::Result<()> {
         embed_models_available: Mutex::new(None),
         active_prompts: std::sync::Mutex::new(HashSet::new()),
         last_chat_model: Mutex::new(None),
+        anthropic_models: std::sync::Mutex::new(initial_anthropic),
     });
 
     // Image generation can take >1 minute. Anything older than 5 still
@@ -374,5 +379,6 @@ pub fn create_test_state() -> Arc<AppState> {
         embed_models_available: Mutex::new(None),
         active_prompts: std::sync::Mutex::new(HashSet::new()),
         last_chat_model: Mutex::new(None),
+        anthropic_models: std::sync::Mutex::new(HashSet::new()),
     })
 }
