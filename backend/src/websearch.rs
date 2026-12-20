@@ -364,13 +364,13 @@ pub fn build_context(results: &[SearchResult]) -> String {
 /// Rewrite the user's turn into a standalone search query using prior
 /// context, so "what about the second one?" doesn't get searched
 /// verbatim. Non-streaming, one short call — same shape as
-/// [`crate::ollama::summarize_title`].
+/// [`crate::llm::summarize_title`].
 pub async fn refine_query(
     state: Arc<AppState>,
     model: &str,
     history: &[ChatMessage],
     user_msg: &str,
-) -> Result<String, reqwest::Error> {
+) -> Result<String, crate::llm::ChatStreamError> {
     // The current turn is already the tail of `history`; drop it so it
     // isn't shown twice, then take the few turns before it.
     let prior = history
@@ -384,23 +384,20 @@ pub async fn refine_query(
     }
 
     let messages = vec![
-        ChatMessage {
-            role: "system".into(),
-            content: "You turn a chat message into a web search query. Resolve \
-                 pronouns and references using the earlier conversation. Reply \
-                 with the query only — no quotes, no explanation, no prefix \
-                 like 'query:'. Keep it under 15 words."
-                .into(),
-            images: None,
-        },
-        ChatMessage {
-            role: "user".into(),
-            content: format!(
+        ChatMessage::text(
+            "system",
+            "You turn a chat message into a web search query. Resolve \
+             pronouns and references using the earlier conversation. Reply \
+             with the query only — no quotes, no explanation, no prefix \
+             like 'query:'. Keep it under 15 words.",
+        ),
+        ChatMessage::text(
+            "user",
+            format!(
                 "earlier conversation:\n{transcript}\n\nlatest message: \
                  {user_msg}\n\nReply with only the search query."
             ),
-            images: None,
-        },
+        ),
     ];
 
     let raw = crate::llm::complete_chat(&state, model, &messages, false).await?;

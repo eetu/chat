@@ -1006,6 +1006,9 @@ pub async fn chat(
                 role: m.role,
                 content: m.content,
                 images,
+                tool_calls: None,
+                tool_call_id: None,
+                tool_name: None,
             }
         })
         .collect();
@@ -1551,14 +1554,7 @@ pub async fn chat(
                 .await;
         }
         if !context_blocks.is_empty() {
-            messages.insert(
-                0,
-                ChatMessage {
-                    role: "system".into(),
-                    content: context_blocks.join("\n"),
-                    images: None,
-                },
-            );
+            messages.insert(0, ChatMessage::text("system", context_blocks.join("\n")));
         }
         // If the user switched chat models (e.g. Gemma 4 → Qwen 4), proactively
         // evict the previous model so 24 GB unified-memory hosts don't spike
@@ -1725,6 +1721,8 @@ fn friendly_image_error(e: &llm::ChatStreamError) -> String {
                 format!("upstream error: {err}")
             }
         }
+        llm::ChatStreamError::Upstream(err) => format!("upstream error: {err}"),
+        llm::ChatStreamError::NotConfigured(what) => format!("provider not configured: {what}"),
     }
 }
 
