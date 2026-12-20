@@ -2,7 +2,7 @@
 
 chat has a Rust backend and a React frontend. The backend serves the page, keeps
 conversations in SQLite, and passes messages on to Ollama and to the services you add.
-The browser talks only to the backend, apart from loading fonts from Google.
+The browser talks only to the backend; fonts and icons ship with the page.
 
 ## Your data
 
@@ -10,6 +10,40 @@ Every conversation, image and document belongs to the user who made it, and ther
 administrator who can read other people's from within the app. Sessions live in an
 encrypted cookie that holds only the user's id and name. Users can delete their account,
 with everything in it, from the settings page.
+
+## Charts and diagrams
+
+Every text message reaches the model with a short system note saying what the page can
+draw ([`rendering.rs`](../backend/src/rendering.rs)): LaTeX maths, Mermaid diagrams, and
+charts. So asking for a graph gets you a picture rather than a description of one, or a
+block of plotting code.
+
+A chart is a ```` ```chart ```` block holding one JSON object. It can be a line, area or
+bar chart with up to eight series:
+
+```json
+{"type": "line", "title": "rainfall by month",
+ "x": {"label": "month", "values": ["jan", "feb", "mar"]},
+ "y": {"label": "rainfall", "unit": "mm"},
+ "series": [{"name": "helsinki", "values": [52, 36, 38]}]}
+```
+
+The y axis can set `min` and `max`, which the chart keeps exactly. It can also set
+`origin`, the value bars and areas grow from (0 unless given), and `"break": true`, which
+draws the axis-break mark for a scale that stops short of its origin. Two measures in
+different units can share the x axis. Make `y` a list of two axes and put `"axis": 1` on
+each series that reads against the second, which is drawn on the right. Each axis title
+carries its series' colours. Where two scales place the lines against each other is up to
+whoever sets them, so the chart draws them exactly as given.
+
+Hovering, or using the arrow keys once the chart has focus, shows every series at that
+point. The table button shows the numbers instead. While a reply streams, the block shows
+as source until its JSON is complete. A block that isn't a valid chart stays as source,
+marked as an error.
+
+Charts, diagrams and highlighted code share one set of colours. Each is a colour from
+Sanzo Wada's 1933 *Dictionary of Color Combinations*, adjusted to stay distinguishable
+for colour-blind readers and readable in both themes.
 
 ## Dictation
 

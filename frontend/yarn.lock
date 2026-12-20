@@ -663,6 +663,20 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@fontsource/inter@npm:^5.3.2":
+  version: 5.3.2
+  resolution: "@fontsource/inter@npm:5.3.2"
+  checksum: 10/f792c715dedb9a083b08ce0d4847e2c55760b6133f7dc827443db8578a18abbd10a82e46addf03c62e694915ac0ec3e95af00dca3c37cabd2f0d4e3a52c5a6b4
+  languageName: node
+  linkType: hard
+
+"@fontsource/space-grotesk@npm:^5.3.1":
+  version: 5.3.1
+  resolution: "@fontsource/space-grotesk@npm:5.3.1"
+  checksum: 10/0afcdb6db85ebd879cccb5bbe0ec5a4d5ac10b9bf14f0bbdd7badbe3ef760f0003d006e555ef781e5ae4d9ebd04956d2cd3196818cc82f7adc478b75ba7d8c54
+  languageName: node
+  linkType: hard
+
 "@iconify/types@npm:^2.0.0":
   version: 2.0.0
   resolution: "@iconify/types@npm:2.0.0"
@@ -1707,6 +1721,8 @@ __metadata:
     "@anarkisti/biome-config": "npm:^1.1.1"
     "@biomejs/biome": "npm:^2.6.10"
     "@emotion/react": "npm:^11.14.0"
+    "@fontsource/inter": "npm:^5.3.2"
+    "@fontsource/space-grotesk": "npm:^5.3.1"
     "@tanstack/react-router": "npm:^1.171.0"
     "@tanstack/router-plugin": "npm:^1.170.1"
     "@types/react": "npm:^19.3.3"
@@ -1717,6 +1733,7 @@ __metadata:
     classnames: "npm:^2.5.1"
     highlight.js: "npm:^11.12.0"
     katex: "npm:^0.19.1"
+    lucide-react: "npm:^1.94.0"
     mermaid: "npm:^12.4.1"
     playwright: "npm:^1"
     react: "npm:^19.3.1"
@@ -3073,6 +3090,19 @@ __metadata:
   dependencies:
     yallist: "npm:^3.0.2"
   checksum: 10/951d2673dcc64a7fb888bf3d13bc2fdf923faca97d89cdb405ba3dfff77e2b26e5798d405e78fcd7094c9e7b8b4dab2ddc5a4f8a11928af24a207b7c738ca3f8
+  languageName: node
+  linkType: hard
+
+"lucide-react@npm:^1.94.0":
+  version: 1.94.0
+  resolution: "lucide-react@npm:1.94.0"
+  peerDependencies:
+    "@types/react": "*"
+    react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
+  peerDependenciesMeta:
+    "@types/react":
+      optional: true
+  checksum: 10/84febf4314d4c6e754a5960d5761e442c9bc5810b4e9950e45415e6f6dccf4453c560b28e8f1e41fb620f1c0fcea976432910b9048ec907be630801fd512ef49
   languageName: node
   linkType: hard
 

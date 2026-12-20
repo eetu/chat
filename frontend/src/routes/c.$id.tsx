@@ -1,5 +1,6 @@
 import { useTheme } from "@emotion/react";
 import { createFileRoute, useBlocker, useParams } from "@tanstack/react-router";
+import { ArrowDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 
@@ -14,6 +15,7 @@ import {
 import Composer, { type ComposerHandle, type ComposerSend } from "../components/Composer";
 import MaskEditor from "../components/MaskEditor";
 import MessageView from "../components/MessageView";
+import { askConfirm } from "../confirm";
 import { useChat } from "../hooks/useChat";
 import { mq } from "../mq";
 
@@ -72,10 +74,10 @@ const ChatView = () => {
     ? "image generation in progress — leave and cancel it?"
     : "reply still streaming — leave and cancel it?";
   useBlocker({
-    shouldBlockFn: () => {
+    shouldBlockFn: async () => {
       if (!busy) return false;
-      // confirm() returns true on OK (proceed) → don't block.
-      return !window.confirm(leaveMessage);
+      const leave = await askConfirm({ title: leaveMessage, confirmLabel: "leave" });
+      return !leave;
     },
     enableBeforeUnload: false,
   });
@@ -503,6 +505,7 @@ const ChatView = () => {
       <div
         ref={scrollRef}
         onScroll={onScroll}
+        data-browser-menu
         css={{
           flex: 1,
           overflowY: "auto",
@@ -603,9 +606,7 @@ const ChatView = () => {
             "&:hover": { background: theme.colors.background.light },
           }}
         >
-          <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-            arrow_downward
-          </span>
+          <ArrowDown size={22} />
         </button>
       )}
       <div

@@ -8,8 +8,9 @@ them.
 
 ## What you can do with it
 
-- **Chat with any model Ollama serves.** Replies stream in with code, maths and Mermaid
-  diagrams rendered, and ⌘K (or Ctrl+K) searches every message you have sent or received.
+- **Chat with any model Ollama serves.** Replies stream in with code, maths, Mermaid
+  diagrams and [charts](documentation/how-it-works.md#charts-and-diagrams) drawn, and ⌘K
+  (or Ctrl+K) searches every message you have sent or received.
 - **Ask about your documents.** Upload text, Markdown or PDF files, and replies name the
   ones they drew on.
 - **Let it read the web.** Turn on search for a message and the answer cites live pages.

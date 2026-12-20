@@ -130,7 +130,7 @@ GitHub, Wiby and DuckDuckGo's instant answers.
 | `WEB_SEARCH_MAX_RESULTS` | `8` | Results given to the model per message, at most 25 |
 | `WEB_SEARCH_FETCH_COUNT` | `3` | How many of those are read in full. The rest contribute a snippet. Raising it costs memory rather than time. |
 | `WEB_SEARCH_MAX_PAGE_KB` | `512` | Largest page that is read |
-| `WEB_SEARCH_QUERY_MODEL` | unset | Chat model that turns a follow-up ("what about the second one?") into a full query. Without it, the message is searched as written. |
+| `WEB_SEARCH_QUERY_MODEL` | the turn's model | Model that turns the message into a search query: a follow-up ("what about the second one?") into a full one, "draw a graph of X" into X. Name a different model only if it fits in memory beside the chat model. If the rewrite fails, the message is searched as written. |
 | `WEB_SEARCH_ALLOW_SCRAPERS` | `0` | `1` also scrapes Google, Bing and DuckDuckGo result pages, which breaks their terms of service and leads to CAPTCHAs |
 | `WEB_SEARCH_EXCLUDE_BACKENDS` | `marginalia` | Comma-separated search engines to skip. Set it to an empty string to skip none. |
 

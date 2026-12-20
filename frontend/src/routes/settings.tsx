@@ -1,5 +1,6 @@
 import { type Theme, useTheme } from "@emotion/react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 
@@ -12,6 +13,7 @@ import {
   type Me,
   type Status,
 } from "../api";
+import { askConfirm } from "../confirm";
 import { mq } from "../mq";
 import { type ThemeOverride, useThemeOverride } from "../theme";
 import {
@@ -81,9 +83,7 @@ const SettingsView = () => {
               },
             }}
           >
-            <span className="material-symbols-outlined" css={{ fontSize: 20 }}>
-              arrow_back
-            </span>
+            <ArrowLeft size={20} />
           </button>
           <h1
             css={{
@@ -183,7 +183,12 @@ const McpSection = ({ theme }: { theme: Theme }) => {
   };
 
   const onDelete = async (id: string) => {
-    if (!window.confirm("remove this custom MCP server?")) return;
+    const ok = await askConfirm({
+      title: "remove this mcp server?",
+      confirmLabel: "remove",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteMcpServer(id);
       await mutate();
@@ -524,7 +529,13 @@ const DocumentsSection = ({ theme }: { theme: Theme }) => {
   };
 
   const onDelete = async (id: number) => {
-    if (!window.confirm("delete this document?")) return;
+    const ok = await askConfirm({
+      title: "delete this document?",
+      body: "chats stop drawing on it. upload it again to bring it back.",
+      confirmLabel: "delete",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteDocument(id);
       await mutate();
@@ -719,9 +730,7 @@ const DocumentsSection = ({ theme }: { theme: Theme }) => {
                 },
               }}
             >
-              <span className="material-symbols-outlined" css={{ fontSize: 18 }}>
-                close
-              </span>
+              <X size={18} />
             </button>
           </div>
         ))}
@@ -1140,7 +1149,7 @@ const dangerButton = (theme: Theme, active: boolean) => ({
   borderRadius: 4,
   border: `1px solid ${theme.colors.error}`,
   background: active ? theme.colors.error : "transparent",
-  color: active ? "#fff" : theme.colors.error,
+  color: active ? theme.colors.onAccent : theme.colors.error,
   cursor: "pointer",
   transition: "background 120ms ease, color 120ms ease",
   "&:hover": active ? { filter: "brightness(0.95)" } : undefined,

@@ -363,7 +363,8 @@ pub fn build_context(results: &[SearchResult]) -> String {
 
 /// Rewrite the user's turn into a standalone search query using prior
 /// context, so "what about the second one?" doesn't get searched
-/// verbatim. Non-streaming, one short call — same shape as
+/// verbatim, and "draw a graph of X" searches for X rather than for
+/// drawing tools. Non-streaming, one short call — same shape as
 /// [`crate::llm::summarize_title`].
 pub async fn refine_query(
     state: Arc<AppState>,
@@ -386,10 +387,13 @@ pub async fn refine_query(
     let messages = vec![
         ChatMessage::text(
             "system",
-            "You turn a chat message into a web search query. Resolve \
-             pronouns and references using the earlier conversation. Reply \
-             with the query only — no quotes, no explanation, no prefix \
-             like 'query:'. Keep it under 15 words.",
+            "You turn a chat message into a web search query. Search for \
+             the facts or data the message needs, not for the task it asks \
+             for: leave out words about drawing, plotting, charts, graphs, \
+             tables, diagrams or formatting. Resolve pronouns and references \
+             using the earlier conversation. Reply with the query only — no \
+             quotes, no explanation, no prefix like 'query:'. Keep it under \
+             15 words.",
         ),
         ChatMessage::text(
             "user",

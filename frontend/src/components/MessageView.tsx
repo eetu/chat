@@ -1,4 +1,28 @@
 import { type Theme, useTheme } from "@emotion/react";
+import {
+  AudioLines,
+  Ban,
+  BookOpen,
+  Brush,
+  Check,
+  ChevronRight,
+  CircleCheck,
+  CircleExclamationPoint,
+  CircleStop,
+  Copy,
+  Download,
+  Globe,
+  ImageIcon,
+  LoaderCircle,
+  type LucideIcon,
+  Pencil,
+  RotateCw,
+  ShieldExclamationPoint,
+  Sparkles,
+  Trash,
+  Volume2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 
@@ -276,9 +300,7 @@ const Lightbox = ({ src, onClose }: { src: string; onClose: () => void }) => {
           WebkitBackdropFilter: "blur(6px)",
         }}
       >
-        <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-          close
-        </span>
+        <X size={22} />
       </button>
       <img
         src={src}
@@ -553,16 +575,16 @@ const ToolCallsBlock = ({ calls, theme }: { calls: ToolActivity[]; theme: Theme 
     <div css={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 4 }}>
       {calls.map((c) => {
         const isOpen = !!expanded[c.id] || c.status === "confirm";
-        const icon =
+        const Icon =
           c.status === "running"
-            ? "progress_activity"
+            ? LoaderCircle
             : c.status === "confirm"
-              ? "gpp_maybe"
+              ? ShieldExclamationPoint
               : c.status === "done"
-                ? "check_circle"
+                ? CircleCheck
                 : c.status === "denied"
-                  ? "block"
-                  : "error";
+                  ? Ban
+                  : CircleExclamationPoint;
         const color =
           c.status === "error" || c.status === "denied"
             ? theme.colors.error
@@ -603,9 +625,7 @@ const ToolCallsBlock = ({ calls, theme }: { calls: ToolActivity[]; theme: Theme 
                 ...theme.typography.caption,
               }}
             >
-              <span className="material-symbols-outlined" css={{ fontSize: 16, color }}>
-                {icon}
-              </span>
+              <Icon size={16} css={{ color }} />
               <span css={{ fontFamily: theme.fonts.heading, fontWeight: 600 }}>
                 {c.server_name}
               </span>
@@ -716,7 +736,7 @@ const ToolCallsBlock = ({ calls, theme }: { calls: ToolActivity[]; theme: Theme 
                       borderRadius: 6,
                       border: `1px solid ${c.destructive ? theme.colors.error : theme.colors.activity.on}`,
                       background: c.destructive ? theme.colors.error : theme.colors.activity.on,
-                      color: "#fff",
+                      color: theme.colors.onAccent,
                       cursor: "pointer",
                     }}
                   >
@@ -826,7 +846,7 @@ const UserMessageEditor = ({
             borderRadius: 4,
             border: `1px solid ${theme.colors.activity.on}`,
             background: canSave ? theme.colors.activity.on : "transparent",
-            color: canSave ? "#fff" : theme.colors.activity.on,
+            color: canSave ? theme.colors.onAccent : theme.colors.activity.on,
             cursor: "pointer",
             transition: "background 120ms ease, color 120ms ease",
             "&:disabled": { opacity: 0.5, cursor: "default" },
@@ -869,7 +889,7 @@ const ErrorActions = ({
         <ActionButton
           onClick={() => onRegenerate(msg.id!)}
           label="retry"
-          icon="refresh"
+          icon={RotateCw}
           theme={theme}
         />
       )}
@@ -877,7 +897,7 @@ const ErrorActions = ({
         <ActionButton
           onClick={() => onDeleteFrom(msg.id!)}
           label="remove"
-          icon="delete_outline"
+          icon={Trash}
           theme={theme}
         />
       )}
@@ -1160,14 +1180,14 @@ const MessageActions = ({
       <ActionButton
         onClick={copy}
         label={flash ? "copied" : firstImage ? "copy image" : "copy text"}
-        icon={flash ? "check" : "content_copy"}
+        icon={flash ? Check : Copy}
         theme={theme}
       />
       {firstImage && (
         <ActionButton
           onClick={downloadImage}
           label="download image"
-          icon="download"
+          icon={Download}
           theme={theme}
         />
       )}
@@ -1175,7 +1195,7 @@ const MessageActions = ({
         <ActionButton
           onClick={() => onRemix(firstImage.src)}
           label="remix as new prompt"
-          icon="auto_awesome"
+          icon={Sparkles}
           theme={theme}
         />
       )}
@@ -1183,7 +1203,7 @@ const MessageActions = ({
         <ActionButton
           onClick={() => onInpaint(firstImage.src)}
           label="inpaint a region"
-          icon="brush"
+          icon={Brush}
           theme={theme}
         />
       )}
@@ -1197,24 +1217,23 @@ const MessageActions = ({
                 ? "loading audio"
                 : "read aloud"
           }
-          icon={
-            ttsState === "playing"
-              ? "stop_circle"
-              : ttsState === "loading"
-                ? "graphic_eq"
-                : "volume_up"
-          }
+          icon={ttsState === "playing" ? CircleStop : ttsState === "loading" ? AudioLines : Volume2}
           theme={theme}
         />
       )}
       {onEdit && canMutate && msg.role === "user" && (
-        <ActionButton onClick={() => onEdit()} label="edit and resend" icon="edit" theme={theme} />
+        <ActionButton
+          onClick={() => onEdit()}
+          label="edit and resend"
+          icon={Pencil}
+          theme={theme}
+        />
       )}
       {onRegenerateFromUser && canMutate && msg.role === "user" && (
         <ActionButton
           onClick={() => onRegenerateFromUser(msg.id!)}
           label="regenerate reply"
-          icon="refresh"
+          icon={RotateCw}
           theme={theme}
         />
       )}
@@ -1222,7 +1241,7 @@ const MessageActions = ({
         <ActionButton
           onClick={() => onRegenerate(msg.id!)}
           label="regenerate"
-          icon="refresh"
+          icon={RotateCw}
           theme={theme}
         />
       )}
@@ -1230,7 +1249,7 @@ const MessageActions = ({
         <ActionButton
           onClick={() => onDeleteFrom(msg.id!)}
           label="delete from here"
-          icon="delete_outline"
+          icon={Trash}
           theme={theme}
         />
       )}
@@ -1242,11 +1261,11 @@ const MessageActions = ({
 type ActionButtonProps = {
   onClick: () => void | Promise<void>;
   label: string;
-  icon: string;
+  icon: LucideIcon;
   theme: Theme;
 };
 
-const ActionButton = ({ onClick, label, icon, theme }: ActionButtonProps) => (
+const ActionButton = ({ onClick, label, icon: Icon, theme }: ActionButtonProps) => (
   <button
     type="button"
     aria-label={label}
@@ -1269,9 +1288,7 @@ const ActionButton = ({ onClick, label, icon, theme }: ActionButtonProps) => (
       },
     }}
   >
-    <span className="material-symbols-outlined" css={{ fontSize: 18 }}>
-      {icon}
-    </span>
+    <Icon size={18} />
   </button>
 );
 
@@ -1300,16 +1317,13 @@ const CollapsibleCaption = ({ text }: { text: string }) => {
           "&:hover": { color: theme.colors.text.main },
         }}
       >
-        <span
-          className="material-symbols-outlined"
+        <ChevronRight
+          size={16}
           css={{
-            fontSize: 16,
             transition: "transform 120ms ease",
             transform: open ? "rotate(90deg)" : "rotate(0deg)",
           }}
-        >
-          chevron_right
-        </span>
+        />
         {open ? "hide prompt" : "show prompt"}
       </summary>
       <div css={{ marginTop: 4, fontStyle: "italic" }}>{text}</div>
@@ -1341,9 +1355,7 @@ const SourcesChip = ({ sources, theme }: { sources: Source[]; theme: Theme }) =>
         color: theme.colors.text.muted,
       }}
     >
-      <span className="material-symbols-outlined" aria-hidden css={{ fontSize: 14 }}>
-        {anyWeb ? "travel_explore" : "menu_book"}
-      </span>
+      {anyWeb ? <Globe size={14} aria-hidden /> : <BookOpen size={14} aria-hidden />}
       <span>from</span>
       {sources.map((s) =>
         s.url ? (
@@ -1461,19 +1473,16 @@ const ImageGenPlaceholder = ({
           }}
         />
       ) : (
-        <span
-          className="material-symbols-outlined"
+        <ImageIcon
+          size={36}
           css={{
-            fontSize: 36,
             animation: "chat-pulse 1.6s ease-in-out infinite",
             "@keyframes chat-pulse": {
               "0%, 100%": { opacity: 0.35 },
               "50%": { opacity: 1 },
             },
           }}
-        >
-          image
-        </span>
+        />
       )}
       <div
         css={{

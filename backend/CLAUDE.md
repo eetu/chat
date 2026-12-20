@@ -17,6 +17,7 @@ Rust crate `chat-backend`. Single binary, self-contained — bundles SQLite via
 | `oidc.rs` | `OidcContext` — provider discovery + authorize/exchange against any OIDC issuer (kanidm in production) |
 | `websearch.rs` | In-process web search (daedra) + context builder for the chat path |
 | `safefetch.rs` | The only outbound page fetcher — SSRF guard + readability extraction |
+| `rendering.rs` | `HINTS`: what the client draws (math, mermaid, ```chart JSON), opening every text turn's system message |
 
 ## Validation / iteration
 
@@ -84,9 +85,11 @@ Rust crate `chat-backend`. Single binary, self-contained — bundles SQLite via
   so the flag is ignored when `WEB_SEARCH_ENABLED` is off. A URL in the
   user's turn routes to `websearch::fetch`, anything else to
   `websearch::search` followed by `websearch::hydrate` (which swaps the
-  top few snippets for real article text); with `WEB_SEARCH_QUERY_MODEL`
-  set, `websearch::refine_query` rewrites the turn into a standalone
-  query first. Results join RAG's chunks in one `system` message and one
+  top few snippets for real article text). `websearch::refine_query`
+  first rewrites the turn into a standalone query, with
+  `WEB_SEARCH_QUERY_MODEL` or else the turn's own model: on a box that
+  holds one model at a time, a second one is refused (oMLX 507) and the
+  raw turn gets searched. Results join RAG's chunks in one `system` message and one
   `context` SSE event — never emit a second `context` event or a second
   `messages.insert(0, …)`.
 - **The search provider is `daedra`, in-process.** No key, no upstream

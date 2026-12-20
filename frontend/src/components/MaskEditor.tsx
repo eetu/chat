@@ -1,4 +1,5 @@
 import { useTheme } from "@emotion/react";
+import { Brush, Eraser, type LucideIcon, Trash, Undo2, X } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 
 /**
@@ -413,9 +414,7 @@ const MaskEditor = ({ imageSrc, onCancel, onDone }: Props) => {
       >
         <div css={{ display: "flex", alignItems: "center", gap: 8 }}>
           <button type="button" aria-label="cancel" onClick={onCancel} css={iconButton}>
-            <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-              close
-            </span>
+            <X size={22} />
           </button>
           <span css={{ ...theme.typography.body2, opacity: 0.7 }}>
             paint where you want changes
@@ -556,26 +555,26 @@ const MaskEditor = ({ imageSrc, onCancel, onDone }: Props) => {
         <div css={{ display: "flex", gap: 4 }}>
           <ToolButton
             label="brush"
-            icon="brush"
+            icon={Brush}
             active={tool === "brush"}
             onClick={() => setTool("brush")}
           />
           <ToolButton
             label="eraser"
-            icon="ink_eraser"
+            icon={Eraser}
             active={tool === "eraser"}
             onClick={() => setTool("eraser")}
           />
           <ToolButton
             label="undo"
-            icon="undo"
+            icon={Undo2}
             active={false}
             disabled={undoDepth === 0 && !hasStroke}
             onClick={undo}
           />
           <ToolButton
             label="clear"
-            icon="delete_outline"
+            icon={Trash}
             active={false}
             disabled={!hasStroke}
             onClick={clear}
@@ -658,13 +657,13 @@ const iconButton = {
 
 const ToolButton = ({
   label,
-  icon,
+  icon: Icon,
   active,
   disabled,
   onClick,
 }: {
   label: string;
-  icon: string;
+  icon: LucideIcon;
   active: boolean;
   disabled?: boolean;
   onClick: () => void;
@@ -699,9 +698,7 @@ const ToolButton = ({
       touchAction: "manipulation",
     }}
   >
-    <span className="material-symbols-outlined" css={{ fontSize: 22 }}>
-      {icon}
-    </span>
+    <Icon size={22} />
   </button>
 );
 

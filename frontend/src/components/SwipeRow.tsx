@@ -5,28 +5,14 @@ const REVEAL_PX = 88;
 const TRIGGER_PX = 200;
 
 /**
- * Touch-only swipe-to-delete with a hover-revealed × button for mouse /
- * trackpad users. Trackpad two-finger pans were getting interpreted as
- * swipes; gating on `pointerType === "touch"` fixes that.
+ * Touch-only swipe-to-delete; mouse and pen reach delete through the row's
+ * menu. Trackpad two-finger pans were getting interpreted as swipes; gating
+ * on `pointerType === "touch"` fixes that.
  *
- * - Touch: drag left up to TRIGGER_PX. Past threshold = commit. Between
- *   REVEAL_PX and TRIGGER_PX = stay open. Otherwise snap closed.
- * - Mouse / pen: small × button appears on row hover; click → confirm dialog.
+ * Drag left up to TRIGGER_PX. Past threshold = delete. Between REVEAL_PX
+ * and TRIGGER_PX = stay open. Otherwise snap closed.
  */
-const SwipeRow = ({
-  children,
-  onDelete,
-  confirmLabel = "delete this conversation?",
-  hideMouseDelete = false,
-}: {
-  children: ReactNode;
-  onDelete: () => void;
-  confirmLabel?: string;
-  /** Suppress the hover-revealed × on desktop. Used while the wrapping
-   * row is in an inline-edit state — the × would otherwise overlap
-   * the rename input. */
-  hideMouseDelete?: boolean;
-}) => {
+const SwipeRow = ({ children, onDelete }: { children: ReactNode; onDelete: () => void }) => {
   const theme = useTheme();
   const [offset, setOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -72,12 +58,6 @@ const SwipeRow = ({
     }
   };
 
-  const onMouseDelete = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (window.confirm(confirmLabel)) onDelete();
-  };
-
   return (
     <div
       className="swipe-row"
@@ -86,9 +66,6 @@ const SwipeRow = ({
         overflow: "hidden",
         userSelect: "none",
         touchAction: "pan-y",
-        "@media (hover: hover)": {
-          "&:hover .swipe-row__x": { opacity: 1, pointerEvents: "auto" },
-        },
       }}
     >
       {/* swipe action (touch) — full-bleed red panel behind the row, with
@@ -116,7 +93,7 @@ const SwipeRow = ({
           width: REVEAL_PX,
           border: "none",
           background: "transparent",
-          color: "#fff",
+          color: theme.colors.onAccent,
           fontFamily: theme.fonts.heading,
           fontSize: 13,
           cursor: "pointer",
@@ -137,45 +114,6 @@ const SwipeRow = ({
         }}
       >
         {children}
-        {/* hover-revealed × button (mouse / pen); hidden in edit mode
-            so it doesn't overlap the inline input. */}
-        {!hideMouseDelete && (
-          <button
-            type="button"
-            aria-label="delete"
-            className="swipe-row__x"
-            onClick={onMouseDelete}
-            css={{
-              position: "absolute",
-              top: "50%",
-              right: 8,
-              transform: "translateY(-50%)",
-              width: 24,
-              height: 24,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              border: "none",
-              borderRadius: 4,
-              background: "transparent",
-              color: theme.colors.text.muted,
-              cursor: "pointer",
-              opacity: 0,
-              pointerEvents: "none",
-              transition: "opacity 120ms ease, background 120ms ease",
-              "@media (hover: hover)": {
-                "&:hover": {
-                  background: theme.colors.text.light,
-                  color: theme.colors.error,
-                },
-              },
-            }}
-          >
-            <span className="material-symbols-outlined" css={{ fontSize: 18 }}>
-              close
-            </span>
-          </button>
-        )}
       </div>
     </div>
   );

@@ -1,9 +1,12 @@
 import { type Theme, useTheme } from "@emotion/react";
 import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router";
+import { ChevronLeft, ChevronRight, Ellipsis, Plus, Search } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 
 import { api, type Conversation, type Me } from "../api";
+import { askConfirm } from "../confirm";
+import { type MenuItem, openMenu } from "../menu";
 import { mq } from "../mq";
 import SwipeRow from "./SwipeRow";
 import Wordmark from "./Wordmark";
@@ -35,7 +38,14 @@ const Sidebar = ({ onClose, onOpenSearch }: Props) => {
   }, [mutate, navigate]);
 
   const onDelete = useCallback(
-    async (id: string) => {
+    async (id: string, title: string) => {
+      const ok = await askConfirm({
+        title: "delete this chat?",
+        body: `“${title}” and everything in it go for good.`,
+        confirmLabel: "delete",
+        destructive: true,
+      });
+      if (!ok) return;
       await api.deleteConversation(id);
       await mutate();
       if (activeId === id) navigate({ to: "/" });
@@ -69,6 +79,7 @@ const Sidebar = ({ onClose, onOpenSearch }: Props) => {
           <button
             type="button"
             aria-label="hide sidebar"
+            title="hide sidebar · ⌘B"
             onClick={onClose}
             css={{
               width: 32,
@@ -87,9 +98,7 @@ const Sidebar = ({ onClose, onOpenSearch }: Props) => {
               },
             }}
           >
-            <span className="material-symbols-outlined" css={{ fontSize: 20 }}>
-              chevron_left
-            </span>
+            <ChevronLeft size={20} />
           </button>
         )}
       </div>
@@ -113,9 +122,7 @@ const Sidebar = ({ onClose, onOpenSearch }: Props) => {
           gap: 8,
         }}
       >
-        <span className="material-symbols-outlined" css={{ fontSize: 18 }}>
-          add
-        </span>
+        <Plus size={18} />
         new chat
       </button>
 
@@ -144,9 +151,7 @@ const Sidebar = ({ onClose, onOpenSearch }: Props) => {
             },
           }}
         >
-          <span className="material-symbols-outlined" css={{ fontSize: 16 }}>
-            search
-          </span>
+          <Search size={16} />
           <span css={{ flex: 1 }}>search…</span>
           <kbd
             aria-hidden
@@ -183,7 +188,7 @@ const Sidebar = ({ onClose, onOpenSearch }: Props) => {
             convo={c}
             active={activeId === c.id}
             theme={theme}
-            onDelete={() => onDelete(c.id)}
+            onDelete={() => onDelete(c.id, c.title || "untitled")}
           />
         ))}
       </div>
@@ -223,16 +228,7 @@ const Sidebar = ({ onClose, onOpenSearch }: Props) => {
           >
             {me.username}
           </span>
-          <span
-            className="material-symbols-outlined"
-            aria-hidden
-            css={{
-              fontSize: 20,
-              color: theme.colors.text.muted,
-            }}
-          >
-            chevron_right
-          </span>
+          <ChevronRight size={20} aria-hidden css={{ color: theme.colors.text.muted }} />
         </button>
       )}
     </aside>
@@ -293,9 +289,26 @@ const ConversationRow = ({
     }
   };
 
+  const title = convo.title || "untitled";
+  const menuItems: MenuItem[] = [
+    {
+      label: "open in new tab",
+      onSelect: () => window.open(`/c/${convo.id}`, "_blank", "noopener"),
+    },
+    { label: "rename", onSelect: startEdit },
+    { label: "delete", onSelect: onDelete, destructive: true },
+  ];
+
   return (
-    <SwipeRow onDelete={onDelete} hideMouseDelete={editing}>
-      <div css={{ position: "relative" }}>
+    <SwipeRow onDelete={onDelete}>
+      <div
+        css={{
+          position: "relative",
+          "@media (hover: hover)": {
+            "&:hover .row-more, & .row-more:focus-visible": { opacity: 1 },
+          },
+        }}
+      >
         {editing ? (
           <div
             css={{
@@ -345,11 +358,14 @@ const ConversationRow = ({
           <Link
             to="/c/$id"
             params={{ id: convo.id }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              openMenu(e, title, menuItems);
+            }}
             onDoubleClick={(e) => {
-              // Desktop convenience: dbl-click the title row to rename
-              // inline. Mobile loses this affordance but swipe still
-              // handles delete; rename via a longer hold collides with
-              // iOS Safari's link-preview popup, so we don't bind it.
+              // Desktop shortcut to rename; the row menu is the route on
+              // every device. A long press would collide with iOS
+              // Safari's link-preview popup, so none is bound.
               e.preventDefault();
               e.stopPropagation();
               startEdit();
@@ -359,8 +375,8 @@ const ConversationRow = ({
               padding: "10px 16px",
               borderLeft: `2px solid ${active ? theme.colors.activity.on : "transparent"}`,
               background: active ? theme.colors.activity.onSoft : "transparent",
+              paddingRight: 40,
               "@media (hover: hover)": {
-                paddingRight: 40,
                 "&:hover": {
                   background: active ? theme.colors.activity.onSoft : theme.colors.background.main,
                 },
@@ -376,7 +392,7 @@ const ConversationRow = ({
                 textOverflow: "ellipsis",
               }}
             >
-              {convo.title || "untitled"}
+              {title}
             </div>
             <div
               css={{
@@ -388,6 +404,41 @@ const ConversationRow = ({
               {relativeTime(convo.updated_at)}
             </div>
           </Link>
+        )}
+        {!editing && (
+          <button
+            type="button"
+            aria-label={`actions for ${title}`}
+            aria-haspopup="menu"
+            className="row-more"
+            onClick={(e) => openMenu(e.currentTarget, title, menuItems)}
+            css={{
+              position: "absolute",
+              top: "50%",
+              right: 8,
+              transform: "translateY(-50%)",
+              width: 28,
+              height: 28,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              border: "none",
+              borderRadius: 4,
+              background: "transparent",
+              color: theme.colors.text.muted,
+              cursor: "pointer",
+              transition: "opacity 120ms ease",
+              "@media (hover: hover)": {
+                opacity: 0,
+                "&:hover": {
+                  color: theme.colors.text.main,
+                  background: theme.colors.background.main,
+                },
+              },
+            }}
+          >
+            <Ellipsis size={18} />
+          </button>
         )}
       </div>
     </SwipeRow>
