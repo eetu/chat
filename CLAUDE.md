@@ -92,10 +92,6 @@ makes the backend interrupt ComfyUI.
 
 ## Out of scope (for now)
 
-- Tool use / function calling on Ollama side. The `tools` capability is
-  read from `/api/show` and reported by `/api/models/caps`, but nothing
-  sends a `tools` array or parses `tool_calls`. Web retrieval exists
-  without it — see "Retrieval" above.
 - Shared/team conversations — strictly per-user
 - Admin UI
 

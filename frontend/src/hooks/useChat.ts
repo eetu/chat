@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 
-import { api, imageUrl, type Message, maskUrl, streamChat } from "../api";
+import { api, imageUrl, type Message, maskUrl, streamChat, type ToolActivity } from "../api";
 
 /**
  * Fetch a persisted message's base images as base64 (no `data:`
@@ -90,6 +90,8 @@ export type SendOptions = {
   /** Search the web before answering and answer from the results. Chat
    * mode only. */
   webSearch?: boolean;
+  /** IDs of connected MCP servers enabled for this turn. Chat mode only. */
+  mcpServers?: string[];
 };
 
 type LiveMessage = Pick<Message, "role" | "content" | "sources"> & {
@@ -118,6 +120,9 @@ type LiveMessage = Pick<Message, "role" | "content" | "sources"> & {
    * persisted server-side — present only on the live stream of this
    * conversation. */
   stats?: { tokens: number; prompt_tokens: number; tokens_per_sec: number };
+  /** MCP tool invocations executed during this turn (in-memory for the
+   * current session). */
+  toolCalls?: ToolActivity[];
 };
 
 export function useChat(convId: string | undefined) {
@@ -133,6 +138,7 @@ export function useChat(convId: string | undefined) {
   /// canonical thread at end-of-stream. Stash the latest stats event
   /// here and splice it back onto the freshly-fetched row.
   const lastStatsRef = useRef<LiveMessage["stats"] | null>(null);
+  const lastToolCallsRef = useRef<ToolActivity[] | null>(null);
 
   // Reset during render when the conversation switches — keeps initial
   // state synchronized with the prop without an effect.
@@ -142,6 +148,7 @@ export function useChat(convId: string | undefined) {
     setError(null);
     setLoaded(false);
     lastStatsRef.current = null;
+    lastToolCallsRef.current = null;
   }
 
   useEffect(() => {
@@ -182,10 +189,12 @@ export function useChat(convId: string | undefined) {
         mask,
         negative,
         webSearch,
+        mcpServers,
       } = opts;
       const controller = new AbortController();
       abortRef.current = controller;
       let aborted = false;
+      lastToolCallsRef.current = null;
       setStreaming(true);
       setError(null);
       setMessages((prev) => {
@@ -243,6 +252,7 @@ export function useChat(convId: string | undefined) {
             mask,
             negative,
             web_search: webSearch,
+            mcp_servers: mcpServers && mcpServers.length > 0 ? mcpServers : undefined,
           },
           controller.signal,
         )) {
@@ -311,6 +321,80 @@ export function useChat(convId: string | undefined) {
               }
               return next;
             });
+          } else if (evt.type === "tool_call") {
+            setMessages((prev) => {
+              const next = prev.slice();
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                const list = [
+                  ...(last.toolCalls ?? []),
+                  {
+                    id: evt.id,
+                    server_name: evt.server_name,
+                    tool: evt.tool,
+                    arguments: evt.arguments,
+                    status: "running" as const,
+                    destructive: evt.destructive,
+                  },
+                ];
+                lastToolCallsRef.current = list;
+                next[next.length - 1] = { ...last, toolCalls: list };
+              }
+              return next;
+            });
+          } else if (evt.type === "tool_confirm") {
+            setMessages((prev) => {
+              const next = prev.slice();
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                const list = (last.toolCalls ?? []).map((t) =>
+                  t.id === evt.call_id
+                    ? {
+                        ...t,
+                        status: "confirm" as const,
+                        confirm_id: evt.confirm_id,
+                        destructive: evt.destructive,
+                      }
+                    : t,
+                );
+                lastToolCallsRef.current = list;
+                next[next.length - 1] = { ...last, toolCalls: list };
+              }
+              return next;
+            });
+          } else if (evt.type === "tool_result") {
+            setMessages((prev) => {
+              const next = prev.slice();
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                const existing = last.toolCalls ?? [];
+                const found = existing.some((t) => t.id === evt.id);
+                const status = evt.denied
+                  ? ("denied" as const)
+                  : evt.ok
+                    ? ("done" as const)
+                    : ("error" as const);
+                const list = found
+                  ? existing.map((t) =>
+                      t.id === evt.id
+                        ? { ...t, status, confirm_id: undefined, preview: evt.preview }
+                        : t,
+                    )
+                  : [
+                      ...existing,
+                      {
+                        id: evt.id,
+                        server_name: evt.server_name,
+                        tool: evt.tool,
+                        status,
+                        preview: evt.preview,
+                      },
+                    ];
+                lastToolCallsRef.current = list;
+                next[next.length - 1] = { ...last, toolCalls: list };
+              }
+              return next;
+            });
           } else if (evt.type === "stats") {
             const stats = {
               tokens: evt.tokens,
@@ -368,13 +452,20 @@ export function useChat(convId: string | undefined) {
               // to the freshly-fetched final assistant row so the
               // caption survives the post-stream refetch.
               const pending = lastStatsRef.current;
-              if (pending && rows.length > 0) {
+              const pendingTools = lastToolCallsRef.current;
+              if (rows.length > 0) {
                 const lastIdx = rows.length - 1;
                 if (rows[lastIdx].role === "assistant") {
-                  (rows[lastIdx] as LiveMessage).stats = pending;
+                  if (pending) {
+                    (rows[lastIdx] as LiveMessage).stats = pending;
+                  }
+                  if (pendingTools && pendingTools.length > 0) {
+                    (rows[lastIdx] as LiveMessage).toolCalls = pendingTools;
+                  }
                 }
               }
               lastStatsRef.current = null;
+              lastToolCallsRef.current = null;
               setMessages(rows);
               if (rows.some((r) => r.status === "error")) {
                 setError(null);

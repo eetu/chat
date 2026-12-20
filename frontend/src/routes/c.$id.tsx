@@ -151,6 +151,7 @@ const ChatView = () => {
   );
 
   const { data: status } = useSWR<Status>("/status", api.status);
+  const { data: mcpData } = useSWR("/api/mcp/servers", api.listMcpServers);
   const { data: personas } = useSWR<Persona[]>(
     status?.refiner_available ? "/api/personas" : null,
     api.personas,
@@ -452,6 +453,7 @@ const ChatView = () => {
       mask?: string;
       negative?: string;
       webSearch?: boolean;
+      mcpServers?: string[];
     };
     const parsed = ((): Pending | null => {
       try {
@@ -480,6 +482,7 @@ const ChatView = () => {
       mask: parsed.mask,
       negative: parsed.negative,
       webSearch: parsed.webSearch,
+      mcpServers: parsed.mcpServers,
     });
   }, [id, loaded, send]);
 
@@ -623,6 +626,7 @@ const ChatView = () => {
           img2imgAvailable={status?.img2img_available ?? false}
           voiceInAvailable={status?.voice_in_available ?? false}
           webSearchAvailable={status?.web_search_available ?? false}
+          mcpServers={mcpData?.servers}
           personas={personas}
           suggestedSeed={suggestedSeed}
         />

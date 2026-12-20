@@ -95,6 +95,18 @@ Previews during a render appear only if ComfyUI was started with `--preview-meth
 | `CHAT_IMAGE_BUFFER_TTL_SECS` | `1800` | How long an image made through that API can be fetched |
 | `CHAT_IMAGE_BUFFER_LIMIT` | `64` | Images kept for fetching. The oldest goes first. |
 
+## MCP servers (tools)
+
+chat can connect to Streamable HTTP MCP servers (such as a knowledge base) and expose
+their tools to OpenAI-compatible and Anthropic models during chat turns. Users can also
+add their own custom MCP servers in **Settings**.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MCP_SERVERS` | unset | JSON array of org-wide MCP servers: `[{ "id", "name", "url", "auth": "none"\|"bearer"\|"oauth", "bearer_token"?, "default_enabled"? }]` |
+| `MCP_ALLOW_PRIVATE_URLS` | `0` | `1` allows user-added custom MCP URLs to resolve to private/LAN addresses (org servers in `MCP_SERVERS` are always allowed) |
+| `PUBLIC_URL` | origin of `OIDC_REDIRECT_URL` | Public origin (`https://chat.example`) used to construct `/api/mcp/oauth/callback` for MCP OAuth 2.1 |
+
 ## Documents
 
 Documents are available when the LLM upstream exposes at least one embedding model, and

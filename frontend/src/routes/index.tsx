@@ -37,6 +37,7 @@ const Landing = () => {
   );
 
   const { data: status } = useSWR<Status>("/status", api.status);
+  const { data: mcpData } = useSWR("/api/mcp/servers", api.listMcpServers);
   const { data: personas } = useSWR<Persona[]>(
     status?.refiner_available ? "/api/personas" : null,
     api.personas,
@@ -51,7 +52,15 @@ const Landing = () => {
     }
   };
 
-  const onSend = async ({ content, images, mode, refine, persona, webSearch }: ComposerSend) => {
+  const onSend = async ({
+    content,
+    images,
+    mode,
+    refine,
+    persona,
+    webSearch,
+    mcpServers,
+  }: ComposerSend) => {
     const conv = await api.createConversation({ model: model ?? undefined });
     try {
       window.sessionStorage.setItem(
@@ -64,6 +73,7 @@ const Landing = () => {
           refine,
           persona,
           webSearch,
+          mcpServers,
         }),
       );
     } catch {
@@ -107,6 +117,7 @@ const Landing = () => {
           img2imgAvailable={status?.img2img_available ?? false}
           voiceInAvailable={status?.voice_in_available ?? false}
           webSearchAvailable={status?.web_search_available ?? false}
+          mcpServers={mcpData?.servers}
           personas={personas}
         />
       </div>

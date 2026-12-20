@@ -75,6 +75,7 @@ may be at most 3 MB.
 | `model` | Ollama model. The conversation remembers it. |
 | `images` | Base64 images, without a `data:` prefix |
 | `web_search` | Search the web first. Ignored for images. |
+| `mcp_servers` | Array of connected MCP server IDs to enable for this turn. Ignored for images. |
 | `mode` | `chat` (default) or `image` |
 | `retry_assistant_id` | Delete this reply and everything after it, then answer again |
 | `regenerate_from_user` | Delete everything after this user message, then answer it again |
@@ -95,12 +96,29 @@ The stream carries these events:
 |---|---|
 | `delta` | The next piece of the reply, as plain text rather than JSON |
 | `context` | `{ sources: [{ kind, name, score?, url? }] }`, where `kind` is `doc` or `web` |
+| `tool_call` | `{ id, server_id, server_name, tool, arguments, read_only, destructive }` |
+| `tool_confirm` | `{ confirm_id, call_id, server_name, tool, arguments, destructive }`: non-read-only tool waiting for `POST /api/chat/tool-confirm/{confirm_id}` |
+| `tool_result` | `{ id, server_name, tool, ok, denied?, preview? }` |
 | `stats` | `{ tokens, prompt_tokens, tokens_per_sec }` |
 | `queued` | `{ ahead? }`: the image is waiting for the GPU |
 | `progress` | `{ value, max }`: rendering steps |
 | `preview` | `{ mime, b64 }`: the image so far |
 | `done` | `{ conv_id }` |
 | `error` | `{ message }` |
+
+## MCP servers (client)
+
+| Route | Result |
+|---|---|
+| `GET /api/mcp/servers` | Org-configured and user-defined MCP servers with OAuth connection status |
+| `POST /api/mcp/servers` | Adds a custom user MCP server `{ name, url, auth_type, bearer_token? }` |
+| `PATCH /api/mcp/servers/{id}` | Updates a custom user MCP server |
+| `DELETE /api/mcp/servers/{id}` | Deletes a custom user MCP server and its stored OAuth token |
+| `POST /api/mcp/servers/{id}/test` | Connects (`initialize` + `tools/list`) and returns discovered tools |
+| `GET /api/mcp/servers/{id}/oauth/start` | Starts MCP OAuth 2.1 + PKCE and redirects to the server's authorization endpoint |
+| `GET /api/mcp/oauth/callback` | Completes MCP OAuth 2.1 code exchange and stores encrypted tokens |
+| `POST /api/mcp/servers/{id}/disconnect` | Removes stored OAuth tokens for this server |
+| `POST /api/chat/tool-confirm/{id}` | `{ approve: true\|false }` to approve or deny a paused write tool call |
 
 ## Voice
 

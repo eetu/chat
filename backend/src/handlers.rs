@@ -10,6 +10,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::auth::AuthUser;
 use crate::comfyui;
 use crate::llm::{self, ChatMessage};
+use crate::mcp_client;
 use crate::personas;
 use crate::storage::StorageError;
 use crate::websearch;
@@ -466,6 +467,10 @@ pub struct ChatBody {
     /// `WEB_SEARCH_API_KEY` is configured.
     #[serde(default)]
     pub web_search: Option<bool>,
+    /// IDs of connected MCP servers enabled for this chat turn. Ignored
+    /// for `mode == "image"`.
+    #[serde(default)]
+    pub mcp_servers: Option<Vec<String>>,
 }
 
 pub async fn list_personas() -> HttpResponse {
@@ -1390,6 +1395,7 @@ pub async fn chat(
     let web_query_model = state.settings.web_search_query_model.clone();
     let web_max_results = state.settings.web_search_max_results;
     let web_fetch_count = state.settings.web_search_fetch_count;
+    let requested_mcp_ids: Vec<String> = body.mcp_servers.clone().unwrap_or_default();
     tokio::spawn(async move {
         let tx_for_delta = tx.clone();
         // Retrieval. Two independent sources — the user's uploaded
@@ -1539,6 +1545,52 @@ pub async fn chat(
             }
         }
 
+        // Connect to any MCP servers requested for this turn. Failures on
+        // an individual server are non-fatal (reported via tool_result error
+        // or logged) so the chat turn still runs.
+        let mut mcp_connections = Vec::new();
+        for server_id in &requested_mcp_ids {
+            match mcp_client::resolve_server(&state_clone, &user_sub, server_id) {
+                Ok(resolved) => {
+                    let sname = resolved.name.clone();
+                    match mcp_client::connect_and_list_tools(&state_clone, &user_sub, resolved)
+                        .await
+                    {
+                        Ok(conn) => {
+                            tracing::debug!(
+                                server = %conn.server.id,
+                                tools = conn.tools.len(),
+                                "mcp: connected for chat turn"
+                            );
+                            mcp_connections.push(conn);
+                        }
+                        Err(e) => {
+                            tracing::warn!(server = %server_id, error = %e, "mcp: connect failed");
+                            let _ = tx
+                                .send(Ok(llm::sse_json(
+                                    "tool_result",
+                                    &serde_json::json!({
+                                        "id": format!("connect-{server_id}"),
+                                        "server_name": sname,
+                                        "tool": "connect",
+                                        "ok": false,
+                                        "preview": e.to_string(),
+                                    }),
+                                )))
+                                .await;
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(server = %server_id, error = %e, "mcp: unknown server");
+                }
+            }
+        }
+        let tool_registry = mcp_client::ToolRegistry::from_connections(mcp_connections);
+        if let Some(instr) = tool_registry.system_instructions() {
+            context_blocks.push(instr);
+        }
+
         // One event, one system message, whatever the mix of sources.
         let sources_payload = if sources.is_empty() {
             None
@@ -1554,124 +1606,307 @@ pub async fn chat(
                 .await;
         }
         if !context_blocks.is_empty() {
-            messages.insert(0, ChatMessage::text("system", context_blocks.join("\n")));
+            messages.insert(0, ChatMessage::text("system", context_blocks.join("\n\n")));
         }
         // If the user switched chat models (e.g. Gemma 4 → Qwen 4), proactively
         // evict the previous model so 24 GB unified-memory hosts don't spike
         // while loading the new one. Consecutive turns on the same model are
         // a no-op so KV caches stay hot.
         llm::evict_if_switched(&state_clone, &model).await;
-        // Race the upstream stream against `tx.closed()` so a client that
-        // disconnects (stop button, navigation, tab close) tears down the
-        // reqwest stream immediately. Without this, the LLM keeps generating
-        // until the next chunk write hits a broken pipe — which can be a
-        // multi-second hold on bigger models.
-        let tx_closed = tx.clone();
-        let result = tokio::select! {
-            r = llm::stream_chat(state_clone.clone(), &model, messages, |delta| {
-                tx_for_delta.try_send(Ok(llm::sse_delta(delta))).is_ok()
-            }) => r,
-            _ = tx_closed.closed() => {
-                tracing::info!("chat SSE client gone — dropping upstream stream");
-                return;
-            }
-        };
 
-        match result {
-            Ok(outcome) => {
-                if !outcome.content.is_empty() {
-                    match state_clone.storage.append_message(
-                        &user_sub,
-                        &conv_id,
-                        "assistant",
-                        &outcome.content,
-                        &[],
-                        None,
-                    ) {
-                        // Citations are attached to the persisted row so
-                        // a reloaded conversation keeps its sources —
-                        // the SSE `context` event alone would only live
-                        // as long as the tab.
-                        Ok(id) => {
-                            if let Some(payload) = &sources_payload {
-                                if let Err(e) = state_clone
-                                    .storage
-                                    .set_message_sources(id, &payload.to_string())
-                                {
-                                    tracing::warn!("failed to persist message sources: {e}");
-                                }
-                            }
-                        }
-                        Err(e) => tracing::error!("failed to persist assistant message: {e}"),
-                    }
+        const MAX_TOOL_ROUNDS: usize = 8;
+        const CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+        let mut total_content = String::new();
+        let mut total_tokens: u32 = 0;
+        let mut total_prompt_tokens: u32 = 0;
+        let mut last_tps: f32 = 0.0;
+        let mut completed = false;
+        let mut stream_err: Option<llm::ChatStreamError> = None;
+
+        for round in 0..MAX_TOOL_ROUNDS {
+            if round > 0 && !total_content.is_empty() && !total_content.ends_with('\n') {
+                total_content.push_str("\n\n");
+                let _ = tx.send(Ok(llm::sse_delta("\n\n"))).await;
+            }
+            let tx_closed = tx.clone();
+            let round_res = tokio::select! {
+                r = llm::stream_chat_with_tools(
+                    state_clone.clone(),
+                    &model,
+                    &messages,
+                    &tool_registry.defs,
+                    |delta| tx_for_delta.try_send(Ok(llm::sse_delta(delta))).is_ok(),
+                ) => r,
+                _ = tx_closed.closed() => {
+                    tracing::info!("chat SSE client gone — dropping upstream stream");
+                    return;
                 }
-                if outcome.completed {
-                    if let Some(stats) = outcome.stats {
-                        let _ = tx
-                            .send(Ok(llm::sse_json(
-                                "stats",
-                                &serde_json::json!({
-                                    "tokens": stats.tokens,
-                                    "prompt_tokens": stats.prompt_tokens,
-                                    "tokens_per_sec": stats.tokens_per_sec,
-                                }),
-                            )))
-                            .await;
+            };
+
+            let outcome = match round_res {
+                Ok(o) => o,
+                Err(e) => {
+                    stream_err = Some(e);
+                    break;
+                }
+            };
+
+            total_content.push_str(&outcome.content);
+            if let Some(s) = outcome.stats {
+                total_tokens = total_tokens.saturating_add(s.tokens);
+                total_prompt_tokens = total_prompt_tokens.saturating_add(s.prompt_tokens);
+                if s.tokens_per_sec > 0.0 {
+                    last_tps = s.tokens_per_sec;
+                }
+            }
+            completed = outcome.completed;
+
+            if !outcome.completed || outcome.tool_calls.is_empty() || round + 1 == MAX_TOOL_ROUNDS {
+                break;
+            }
+
+            messages.push(ChatMessage::assistant_tool_calls(
+                outcome.content,
+                outcome.tool_calls.clone(),
+            ));
+
+            for call in outcome.tool_calls {
+                let Some((conn_idx, tool_meta)) = tool_registry.lookup.get(&call.name) else {
+                    messages.push(ChatMessage::tool_result(
+                        call.id,
+                        call.name,
+                        "Unknown tool name.",
+                    ));
+                    continue;
+                };
+                let conn = &tool_registry.connections[*conn_idx];
+                let _ = tx
+                    .send(Ok(llm::sse_json(
+                        "tool_call",
+                        &serde_json::json!({
+                            "id": call.id,
+                            "server_id": conn.server.id,
+                            "server_name": conn.server.name,
+                            "tool": tool_meta.name,
+                            "arguments": call.arguments,
+                            "read_only": tool_meta.read_only,
+                            "destructive": tool_meta.destructive,
+                        }),
+                    )))
+                    .await;
+
+                if !tool_meta.read_only {
+                    let confirm_id = uuid::Uuid::new_v4().to_string();
+                    let (confirm_tx, confirm_rx) = tokio::sync::oneshot::channel::<bool>();
+                    {
+                        state_clone.mcp_confirmations.lock().unwrap().insert(
+                            confirm_id.clone(),
+                            mcp_client::PendingConfirmation {
+                                user_sub: user_sub.clone(),
+                                tx: confirm_tx,
+                            },
+                        );
                     }
                     let _ = tx
                         .send(Ok(llm::sse_json(
-                            "done",
-                            &serde_json::json!({"conv_id": conv_id}),
+                            "tool_confirm",
+                            &serde_json::json!({
+                                "confirm_id": confirm_id,
+                                "call_id": call.id,
+                                "server_name": conn.server.name,
+                                "tool": tool_meta.name,
+                                "arguments": call.arguments,
+                                "destructive": tool_meta.destructive,
+                            }),
                         )))
                         .await;
 
-                    // After the very first complete turn (user + assistant
-                    // = 2 messages), ask the model for a 3-6 word title and
-                    // overwrite the eager truncate. Failures are non-fatal.
-                    let count = state_clone
-                        .storage
-                        .list_messages(&user_sub, &conv_id)
-                        .map(|v| v.len())
-                        .unwrap_or(0);
-                    if count == 2 && !outcome.content.is_empty() {
-                        let st = state_clone.clone();
-                        let usub = user_sub.clone();
-                        let cid = conv_id.clone();
-                        let m = model_for_rename.clone();
-                        let user_msg = user_first.clone();
-                        let asst_msg = outcome.content.clone();
-                        tokio::spawn(async move {
-                            match llm::summarize_title(st.clone(), &m, &user_msg, &asst_msg).await {
-                                Ok(title) if !title.is_empty() => {
-                                    if let Err(e) =
-                                        st.storage.set_conversation_title(&usub, &cid, &title)
-                                    {
-                                        tracing::warn!("auto-rename persist failed: {e}");
-                                    } else {
-                                        tracing::info!("auto-renamed {cid} → {title:?}");
-                                    }
-                                }
-                                Ok(_) => {}
-                                Err(e) => tracing::warn!("auto-rename summary failed: {e}"),
-                            }
-                        });
+                    let tx_closed = tx.clone();
+                    let approved = tokio::select! {
+                        res = confirm_rx => res.unwrap_or(false),
+                        _ = tokio::time::sleep(CONFIRM_TIMEOUT) => false,
+                        _ = tx_closed.closed() => {
+                            state_clone.mcp_confirmations.lock().unwrap().remove(&confirm_id);
+                            tracing::info!("chat SSE client gone while waiting for tool confirmation");
+                            return;
+                        }
+                    };
+                    state_clone
+                        .mcp_confirmations
+                        .lock()
+                        .unwrap()
+                        .remove(&confirm_id);
+
+                    if !approved {
+                        let _ = tx
+                            .send(Ok(llm::sse_json(
+                                "tool_result",
+                                &serde_json::json!({
+                                    "id": call.id,
+                                    "server_name": conn.server.name,
+                                    "tool": tool_meta.name,
+                                    "ok": false,
+                                    "denied": true,
+                                    "preview": "declined by user",
+                                }),
+                            )))
+                            .await;
+                        messages.push(ChatMessage::tool_result(
+                            call.id,
+                            call.name,
+                            "User declined to run this tool.",
+                        ));
+                        continue;
                     }
-                } else {
-                    tracing::info!(
-                        "stream stopped early (client gone or user stop), persisted {} chars",
-                        outcome.content.len()
-                    );
+                }
+
+                match mcp_client::call_tool(
+                    &state_clone,
+                    &user_sub,
+                    conn,
+                    &tool_meta.name,
+                    &call.arguments,
+                )
+                .await
+                {
+                    Ok(out) => {
+                        let preview: String = out.text.chars().take(240).collect();
+                        let _ = tx
+                            .send(Ok(llm::sse_json(
+                                "tool_result",
+                                &serde_json::json!({
+                                    "id": call.id,
+                                    "server_name": conn.server.name,
+                                    "tool": tool_meta.name,
+                                    "ok": !out.is_error,
+                                    "preview": preview,
+                                }),
+                            )))
+                            .await;
+                        messages.push(ChatMessage::tool_result(call.id, call.name, out.text));
+                    }
+                    Err(e) => {
+                        let msg = format!("Tool execution failed: {e}");
+                        let _ = tx
+                            .send(Ok(llm::sse_json(
+                                "tool_result",
+                                &serde_json::json!({
+                                    "id": call.id,
+                                    "server_name": conn.server.name,
+                                    "tool": tool_meta.name,
+                                    "ok": false,
+                                    "preview": e.to_string(),
+                                }),
+                            )))
+                            .await;
+                        messages.push(ChatMessage::tool_result(call.id, call.name, msg));
+                    }
                 }
             }
-            Err(e) => {
-                tracing::error!("stream error: {e}");
+        }
+
+        if let Some(e) = stream_err {
+            tracing::error!("stream error: {e}");
+            let _ = tx
+                .send(Ok(llm::sse_json(
+                    "error",
+                    &serde_json::json!({"message": e.to_string()}),
+                )))
+                .await;
+            return;
+        }
+
+        let stats = if total_tokens > 0 || total_prompt_tokens > 0 {
+            Some(llm::ChatStats {
+                tokens: total_tokens,
+                prompt_tokens: total_prompt_tokens,
+                tokens_per_sec: last_tps,
+            })
+        } else {
+            None
+        };
+
+        if !total_content.is_empty() {
+            match state_clone.storage.append_message(
+                &user_sub,
+                &conv_id,
+                "assistant",
+                &total_content,
+                &[],
+                None,
+            ) {
+                // Citations are attached to the persisted row so
+                // a reloaded conversation keeps its sources —
+                // the SSE `context` event alone would only live
+                // as long as the tab.
+                Ok(id) => {
+                    if let Some(payload) = &sources_payload {
+                        if let Err(e) = state_clone
+                            .storage
+                            .set_message_sources(id, &payload.to_string())
+                        {
+                            tracing::warn!("failed to persist message sources: {e}");
+                        }
+                    }
+                }
+                Err(e) => tracing::error!("failed to persist assistant message: {e}"),
+            }
+        }
+        if completed {
+            if let Some(stats) = stats {
                 let _ = tx
                     .send(Ok(llm::sse_json(
-                        "error",
-                        &serde_json::json!({"message": e.to_string()}),
+                        "stats",
+                        &serde_json::json!({
+                            "tokens": stats.tokens,
+                            "prompt_tokens": stats.prompt_tokens,
+                            "tokens_per_sec": stats.tokens_per_sec,
+                        }),
                     )))
                     .await;
             }
+            let _ = tx
+                .send(Ok(llm::sse_json(
+                    "done",
+                    &serde_json::json!({"conv_id": conv_id}),
+                )))
+                .await;
+
+            // After the very first complete turn (user + assistant
+            // = 2 messages), ask the model for a 3-6 word title and
+            // overwrite the eager truncate. Failures are non-fatal.
+            let count = state_clone
+                .storage
+                .list_messages(&user_sub, &conv_id)
+                .map(|v| v.len())
+                .unwrap_or(0);
+            if count == 2 && !total_content.is_empty() {
+                let st = state_clone.clone();
+                let usub = user_sub.clone();
+                let cid = conv_id.clone();
+                let m = model_for_rename.clone();
+                let user_msg = user_first.clone();
+                let asst_msg = total_content.clone();
+                tokio::spawn(async move {
+                    match llm::summarize_title(st.clone(), &m, &user_msg, &asst_msg).await {
+                        Ok(title) if !title.is_empty() => {
+                            if let Err(e) = st.storage.set_conversation_title(&usub, &cid, &title) {
+                                tracing::warn!("auto-rename persist failed: {e}");
+                            } else {
+                                tracing::info!("auto-renamed {cid} → {title:?}");
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!("auto-rename summary failed: {e}"),
+                    }
+                });
+            }
+        } else {
+            tracing::info!(
+                "stream stopped early (client gone or user stop), persisted {} chars",
+                total_content.len()
+            );
         }
     });
 

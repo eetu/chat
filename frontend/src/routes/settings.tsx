@@ -3,7 +3,15 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 
-import { api, type Document, type Me, type Status } from "../api";
+import {
+  api,
+  type Document,
+  type McpAuthType,
+  type McpServer,
+  type McpTestResult,
+  type Me,
+  type Status,
+} from "../api";
 import { mq } from "../mq";
 import { type ThemeOverride, useThemeOverride } from "../theme";
 import {
@@ -90,12 +98,366 @@ const SettingsView = () => {
 
         {me && <AccountSection me={me} theme={theme} />}
         <AppearanceSection theme={theme} />
+        <McpSection theme={theme} />
         {(ttsAvailable || sttAvailable) && (
           <VoiceSection theme={theme} ttsAvailable={ttsAvailable} sttAvailable={sttAvailable} />
         )}
         {ragAvailable && <DocumentsSection theme={theme} />}
       </div>
     </div>
+  );
+};
+
+const McpSection = ({ theme }: { theme: Theme }) => {
+  const { data, mutate } = useSWR<{ servers: McpServer[] }>("/api/mcp/servers", api.listMcpServers);
+  const servers = data?.servers ?? [];
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [authType, setAuthType] = useState<McpAuthType>("none");
+  const [bearerToken, setBearerToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      return q.get("mcp_error");
+    } catch {
+      return null;
+    }
+  });
+  const [connectedBanner] = useState<string | null>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      return q.get("mcp_connected");
+    } catch {
+      return null;
+    }
+  });
+  const [testResults, setTestResults] = useState<Record<string, McpTestResult>>({});
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  const onAdd = async () => {
+    if (!name.trim() || !url.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createMcpServer({
+        name: name.trim(),
+        url: url.trim(),
+        auth_type: authType,
+        bearer_token: authType === "bearer" ? bearerToken.trim() || undefined : undefined,
+      });
+      setName("");
+      setUrl("");
+      setAuthType("none");
+      setBearerToken("");
+      await mutate();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onTest = async (id: string) => {
+    setTestingId(id);
+    try {
+      const res = await api.testMcpServer(id);
+      setTestResults((prev) => ({ ...prev, [id]: res }));
+    } catch (e) {
+      setTestResults((prev) => ({
+        ...prev,
+        [id]: { ok: false, error: String(e) },
+      }));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const onDisconnect = async (id: string) => {
+    try {
+      await api.disconnectMcpServer(id);
+      await mutate();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const onDelete = async (id: string) => {
+    if (!window.confirm("remove this custom MCP server?")) return;
+    try {
+      await api.deleteMcpServer(id);
+      await mutate();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const inputCss = {
+    ...theme.typography.body2,
+    padding: "6px 10px",
+    borderRadius: 4,
+    border: `1px solid ${theme.colors.border}`,
+    background: theme.colors.background.main,
+    color: theme.colors.text.main,
+    outline: "none",
+  };
+
+  return (
+    <section css={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <h2
+        css={{
+          ...theme.typography.h3,
+          color: theme.colors.text.main,
+          margin: 0,
+        }}
+      >
+        mcp servers
+      </h2>
+      <p
+        css={{
+          ...theme.typography.body2,
+          color: theme.colors.text.muted,
+          margin: 0,
+          lineHeight: 1.5,
+        }}
+      >
+        connect external tool servers over streamable HTTP MCP (such as your knowledge base).
+        org-configured servers appear for everyone with per-user OAuth sign-in; custom servers are
+        private to your account. read-only tools run automatically; write actions ask for your
+        approval inline.
+      </p>
+      {connectedBanner && (
+        <div
+          css={{
+            ...theme.typography.caption,
+            color: theme.colors.activity.on,
+            padding: "8px 12px",
+            borderRadius: 6,
+            border: `1px solid ${theme.colors.activity.on}`,
+            background: theme.colors.background.light,
+          }}
+        >
+          connected to {connectedBanner} — toggle it from the composer toolbar to use its tools.
+        </div>
+      )}
+      {error && (
+        <div
+          css={{
+            ...theme.typography.caption,
+            color: theme.colors.error,
+          }}
+        >
+          {error}
+        </div>
+      )}
+      {servers.length > 0 && (
+        <div css={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {servers.map((s) => {
+            const test = testResults[s.id];
+            return (
+              <div
+                key={s.id}
+                css={{
+                  padding: "10px 12px",
+                  borderRadius: 6,
+                  border: `1px solid ${theme.colors.border}`,
+                  background: theme.colors.background.light,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                }}
+              >
+                <div
+                  css={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div css={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                    <span
+                      css={{
+                        ...theme.typography.body2,
+                        fontWeight: 600,
+                        color: theme.colors.text.main,
+                      }}
+                    >
+                      {s.name}
+                    </span>
+                    <span
+                      css={{
+                        ...theme.typography.caption,
+                        padding: "1px 6px",
+                        borderRadius: 4,
+                        border: `1px solid ${theme.colors.border}`,
+                        color: theme.colors.text.muted,
+                      }}
+                    >
+                      {s.scope}
+                    </span>
+                    <span
+                      css={{
+                        ...theme.typography.caption,
+                        color: s.connected ? theme.colors.activity.on : theme.colors.text.muted,
+                      }}
+                    >
+                      {s.auth_type === "oauth"
+                        ? s.connected
+                          ? "connected"
+                          : "sign in required"
+                        : s.auth_type}
+                    </span>
+                  </div>
+                  <div css={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {s.auth_type === "oauth" && !s.connected && (
+                      <a
+                        href={`/api/mcp/servers/${encodeURIComponent(s.id)}/oauth/start?return_to=%2Fsettings`}
+                        css={{
+                          ...neutralButton(theme),
+                          textDecoration: "none",
+                          borderColor: theme.colors.activity.on,
+                          color: theme.colors.activity.on,
+                        }}
+                      >
+                        connect
+                      </a>
+                    )}
+                    {s.auth_type === "oauth" && s.connected && (
+                      <button
+                        type="button"
+                        onClick={() => void onDisconnect(s.id)}
+                        css={neutralButton(theme)}
+                      >
+                        disconnect
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={testingId === s.id}
+                      onClick={() => void onTest(s.id)}
+                      css={neutralButton(theme)}
+                    >
+                      {testingId === s.id ? "testing…" : "test"}
+                    </button>
+                    {s.scope === "user" && (
+                      <button
+                        type="button"
+                        onClick={() => void onDelete(s.id)}
+                        css={dangerButton(theme, false)}
+                      >
+                        remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div
+                  css={{
+                    ...theme.typography.caption,
+                    color: theme.colors.text.muted,
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
+                    wordBreak: "break-all",
+                  }}
+                >
+                  {s.url}
+                </div>
+                {test && (
+                  <div
+                    css={{
+                      ...theme.typography.caption,
+                      color: test.ok ? theme.colors.activity.on : theme.colors.error,
+                    }}
+                  >
+                    {test.ok
+                      ? `connected${test.server_name ? ` (${test.server_name})` : ""} · ${test.tool_count ?? 0} tool${test.tool_count === 1 ? "" : "s"} available`
+                      : (test.error ?? "connection failed")}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div
+        css={{
+          padding: 12,
+          borderRadius: 6,
+          border: `1px solid ${theme.colors.border}`,
+          background: theme.colors.background.light,
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+        }}
+      >
+        <span
+          css={{
+            ...theme.typography.caption,
+            fontFamily: theme.fonts.heading,
+            color: theme.colors.text.muted,
+          }}
+        >
+          add custom mcp server
+        </span>
+        <div
+          css={{
+            display: "grid",
+            gridTemplateColumns: "1fr 2fr",
+            gap: 8,
+            [mq[0]]: { gridTemplateColumns: "1fr" },
+          }}
+        >
+          <input
+            type="text"
+            placeholder="name (e.g. my kb)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            css={inputCss}
+          />
+          <input
+            type="url"
+            placeholder="https://server.example/mcp"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            css={inputCss}
+          />
+        </div>
+        <div css={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <select
+            aria-label="authentication mode"
+            value={authType}
+            onChange={(e) => setAuthType(e.target.value as McpAuthType)}
+            css={inputCss}
+          >
+            <option value="none">no auth</option>
+            <option value="bearer">bearer token</option>
+            <option value="oauth">oauth (sso)</option>
+          </select>
+          {authType === "bearer" && (
+            <input
+              type="password"
+              placeholder="bearer token"
+              value={bearerToken}
+              onChange={(e) => setBearerToken(e.target.value)}
+              css={{ ...inputCss, flex: 1, minWidth: 160 }}
+            />
+          )}
+          <button
+            type="button"
+            disabled={busy || !name.trim() || !url.trim()}
+            onClick={() => void onAdd()}
+            css={{
+              ...neutralButton(theme),
+              marginLeft: "auto",
+              borderColor: theme.colors.activity.on,
+              color: theme.colors.activity.on,
+            }}
+          >
+            {busy ? "adding…" : "add server"}
+          </button>
+        </div>
+      </div>
+    </section>
   );
 };
 
