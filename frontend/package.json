@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@anarkisti/biome-config": "^1.1.1",
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@tanstack/router-plugin": "^1.170.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -47,7 +47,7 @@
     "babel-plugin-react-compiler": "^1.0.0",
     "playwright": "^1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^5",
     "vitest-browser-react": "^2"
   },
