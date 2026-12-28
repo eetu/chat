@@ -1731,7 +1731,7 @@ __metadata:
     "@vitest/browser-playwright": "npm:^5"
     babel-plugin-react-compiler: "npm:^1.0.0"
     classnames: "npm:^2.5.1"
-    highlight.js: "npm:^11.12.0"
+    highlight.js: "npm:^11.13.0"
     katex: "npm:^0.19.1"
     lucide-react: "npm:^1.94.0"
     mermaid: "npm:^12.4.1"
@@ -2685,10 +2685,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"highlight.js@npm:^11.12.0":
-  version: 11.12.0
-  resolution: "highlight.js@npm:11.12.0"
-  checksum: 10/1aecfae8aaf230bc38daa81b91fdd3b3e2765b5d18fd1d83dbc85513552336028e71f0e827417ebec2b88ac2e6c903ac6ccfca0772a471768d9236a99f3f540d
+"highlight.js@npm:^11.13.0":
+  version: 11.13.0
+  resolution: "highlight.js@npm:11.13.0"
+  checksum: 10/70c538df080a973481776b217cf241d2e1d53858a636873ff2364c8cb762dfffbb0a0ee770ba1b72afc0c52b5479cfce2647665ce5b3c19b3758b0827441d60d
   languageName: node
   linkType: hard
 
